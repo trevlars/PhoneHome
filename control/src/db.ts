@@ -86,6 +86,13 @@ export function openControlDb(path: string): ControlDb {
       created_at TEXT NOT NULL,
       FOREIGN KEY(referrer_code) REFERENCES host_referrers(referral_code)
     );
+    -- Self-hosted push relay: first sighting starts the 30-day push trial.
+    -- Instance id + timestamps only (no IPs, emails, or family data).
+    CREATE TABLE IF NOT EXISTS push_relay_instances (
+      mothership_instance_id TEXT PRIMARY KEY,
+      first_seen_at TEXT NOT NULL,
+      last_token_at TEXT
+    );
     CREATE INDEX IF NOT EXISTS idx_instances_org ON mothership_instances(organization_id);
     CREATE INDEX IF NOT EXISTS idx_subscriptions_org ON subscriptions(organization_id);
     CREATE INDEX IF NOT EXISTS idx_host_licenses_instance ON host_licenses(mothership_instance_id);
@@ -418,6 +425,84 @@ export function latestHostLicenseForInstance(
          ORDER BY updated_at DESC LIMIT 1`
       )
       .get(mothershipInstanceId) as HostLicenseRow | undefined) || null
+  );
+}
+
+/** License row that expires last (renewals extend expiry), for delivery to the Mothership. */
+export function longestHostLicenseForInstance(
+  db: ControlDb,
+  mothershipInstanceId: string
+): HostLicenseRow | null {
+  return (
+    (db
+      .prepare(
+        `SELECT * FROM host_licenses
+         WHERE mothership_instance_id = ? AND license_blob IS NOT NULL AND status = 'active'
+         ORDER BY expires_at DESC, updated_at DESC LIMIT 1`
+      )
+      .get(mothershipInstanceId) as HostLicenseRow | undefined) || null
+  );
+}
+
+/** Record (or read) the first push-relay sighting of a self-hosted instance. */
+export function touchPushRelayInstance(
+  db: ControlDb,
+  mothershipInstanceId: string
+): { firstSeenAt: string } {
+  const now = nowIso();
+  db.prepare(
+    `INSERT INTO push_relay_instances (mothership_instance_id, first_seen_at, last_token_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(mothership_instance_id) DO UPDATE SET last_token_at = excluded.last_token_at`
+  ).run(mothershipInstanceId, now, now);
+  const row = db
+    .prepare(`SELECT first_seen_at FROM push_relay_instances WHERE mothership_instance_id = ?`)
+    .get(mothershipInstanceId) as { first_seen_at: string };
+  return { firstSeenAt: row.first_seen_at };
+}
+
+/**
+ * The row for the exact license a Mothership presents. Control acts for the payer of
+ * that license only — never "any payer of this instance id" (anyone can buy a license
+ * for an instance id they learn, so instance id alone must not unlock someone's billing).
+ */
+export function hostLicenseRowByBlob(
+  db: ControlDb,
+  mothershipInstanceId: string,
+  licenseBlob: string
+): HostLicenseRow | null {
+  return (
+    (db
+      .prepare(
+        `SELECT * FROM host_licenses
+         WHERE mothership_instance_id = ? AND license_blob = ?
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(mothershipInstanceId, licenseBlob) as HostLicenseRow | undefined) || null
+  );
+}
+
+/** Longest active license for one instance and one payer (their renewals keep the customer). */
+export function longestHostLicenseForCustomer(
+  db: ControlDb,
+  mothershipInstanceId: string,
+  stripeCustomerId: string
+): HostLicenseRow | null {
+  return (
+    (db
+      .prepare(
+        `SELECT * FROM host_licenses
+         WHERE mothership_instance_id = ? AND stripe_customer_id = ?
+           AND license_blob IS NOT NULL AND status = 'active'
+         ORDER BY expires_at DESC, updated_at DESC LIMIT 1`
+      )
+      .get(mothershipInstanceId, stripeCustomerId) as HostLicenseRow | undefined) || null
+  );
+}
+
+export function pushRelayInstanceKnown(db: ControlDb, mothershipInstanceId: string): boolean {
+  return Boolean(
+    db.prepare(`SELECT 1 FROM push_relay_instances WHERE mothership_instance_id = ?`).get(mothershipInstanceId)
   );
 }
 

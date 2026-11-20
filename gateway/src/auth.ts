@@ -89,3 +89,68 @@ export function verifyInstanceToken(
   }
   return claims;
 }
+
+/**
+ * Ed25519 key that verifies control-plane-issued push tokens (same key that
+ * signs host licenses; tokens use kind "push"). Public by design.
+ * PUSH_TOKEN_PUBLIC_KEY or HOST_LICENSE_PUBLIC_KEY override it.
+ */
+export const DEFAULT_PUSH_TOKEN_PUBLIC_KEY = [
+  "-----BEGIN PUBLIC KEY-----",
+  "MCowBQYDK2VwAyEAA5Yq99fIg46/OPu7nvn2eRSx2sDh7lgR4uioKoKFGH0=",
+  "-----END PUBLIC KEY-----",
+].join("\n");
+
+export function pushTokenPublicKeyPem(): string {
+  const raw = String(process.env.PUSH_TOKEN_PUBLIC_KEY || process.env.HOST_LICENSE_PUBLIC_KEY || "").trim();
+  return raw ? raw.replace(/\\n/g, "\n") : DEFAULT_PUSH_TOKEN_PUBLIC_KEY;
+}
+
+export type PushTokenClaims = {
+  v: 1;
+  kind: "push";
+  iid: string;
+  basis?: string;
+  iat: number;
+  exp: number;
+};
+
+/**
+ * Self-hosted Motherships: "<base64url body>.<base64url Ed25519 sig>" from the
+ * control plane. Valid only while the instance's trial or host license covers
+ * the push relay (control caps exp at 7 days and at the entitlement end).
+ */
+export function verifyPushToken(
+  token: string,
+  publicKeyPem = pushTokenPublicKeyPem(),
+  now = Math.floor(Date.now() / 1000)
+): PushTokenClaims {
+  const parts = token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error("Invalid token");
+  let good = false;
+  try {
+    good = crypto.verify(
+      null,
+      Buffer.from(parts[0], "utf8"),
+      crypto.createPublicKey(publicKeyPem),
+      decodePart(parts[1])
+    );
+  } catch {
+    throw new Error("Invalid token");
+  }
+  if (!good) throw new Error("Invalid token");
+  let claims: PushTokenClaims;
+  try {
+    claims = JSON.parse(decodePart(parts[0]).toString("utf8")) as PushTokenClaims;
+  } catch {
+    throw new Error("Invalid token");
+  }
+  if (claims.v !== 1 || claims.kind !== "push" || !/^phinst_[0-9a-f]{24}$/.test(String(claims.iid || ""))) {
+    throw new Error("Invalid token");
+  }
+  if (!Number.isFinite(claims.iat) || !Number.isFinite(claims.exp)) throw new Error("Invalid token");
+  if (claims.iat > now + 300 || claims.exp <= now || claims.exp - claims.iat > 8 * 86400) {
+    throw new Error("Expired token");
+  }
+  return claims;
+}

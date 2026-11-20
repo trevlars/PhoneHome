@@ -17,7 +17,8 @@ else
   export HOST_LICENSE_ENFORCE=1
 fi
 
-# Public key ships in image / env for production builds; operators paste license blob only.
+# The verification public key is built into the server; HOST_LICENSE_PUBLIC_KEY or
+# /opt/phonehome/host-license.pub override it (key rotation). Operators paste the license blob only.
 if [[ -n "${HOST_LICENSE_PUBLIC_KEY:-}" ]]; then
   :
 elif [[ -f /opt/phonehome/host-license.pub ]]; then

@@ -22,6 +22,11 @@ import {
   backfillHostReferrers,
   latestHostLicenseForInstance,
   latestOrganizationSubscription,
+  hostLicenseRowByBlob,
+  longestHostLicenseForCustomer,
+  longestHostLicenseForInstance,
+  pushRelayInstanceKnown,
+  touchPushRelayInstance,
   listInstances,
   openControlDb,
   setInstanceEntitlements,
@@ -30,12 +35,19 @@ import {
   type ControlDb,
 } from "./db.js";
 import {
+  PUSH_GRACE_DAYS,
+  PUSH_TOKEN_MAX_TTL_SEC,
+  PUSH_TRIAL_DAYS,
   hostLicenseAnnualPriceId,
   hostLicensePrivateKey,
+  hostLicensePublicKeyFromPrivate,
+  isMothershipInstanceId,
   issueAnnualLicensePayload,
   referralCreditCents,
   signHostLicense,
+  signPushRelayToken,
   spinoffPromoCode,
+  verifyHostLicenseBlob,
 } from "./hostLicenseSign.js";
 import { isPlanId, PLAN_LIST_PRICES_USD, PLANS, planForPrice, priceIdForPlan } from "./plans.js";
 
@@ -65,6 +77,59 @@ function instanceAuth(db: ControlDb) {
     }
     next();
   };
+}
+
+/** Best-effort per-client limiter for unauthenticated Mothership endpoints. */
+function createRateLimiter(max: number, windowMs: number) {
+  const hits = new Map<string, { start: number; count: number }>();
+  return (req: Request): boolean => {
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim();
+    const key = forwarded || String(req.ip || req.socket.remoteAddress || "unknown");
+    const now = Date.now();
+    const entry = hits.get(key);
+    if (!entry || now - entry.start >= windowMs) {
+      hits.set(key, { start: now, count: 1 });
+      if (hits.size > 10_000) hits.clear();
+      return true;
+    }
+    entry.count += 1;
+    return entry.count <= max;
+  };
+}
+
+function isoFromSec(sec: number): string {
+  return new Date(sec * 1000).toISOString();
+}
+
+/**
+ * Verify a license a Mothership presents for itself. The signed blob is the
+ * credential: only the paying host's Mothership holds it.
+ */
+function presentedLicense(
+  instanceId: string,
+  blob: string
+): { ok: true; exp: number } | { ok: false; status: number; error: string } {
+  const pem = hostLicensePrivateKey();
+  if (!pem) return { ok: false, status: 503, error: "HOST_LICENSE_PRIVATE_KEY not configured" };
+  const verified = verifyHostLicenseBlob(blob, hostLicensePublicKeyFromPrivate(pem));
+  if (!verified.ok || verified.payload.instanceId !== instanceId) {
+    return { ok: false, status: 401, error: "License does not match this Mothership" };
+  }
+  return { ok: true, exp: verified.payload.exp };
+}
+
+/** Verify a stored row's blob for this instance. */
+function rowLicenseExp(row: { license_blob: string | null } | null, instanceId: string): { blob: string; exp: number } | null {
+  const pem = hostLicensePrivateKey();
+  if (!pem || !row?.license_blob) return null;
+  const verified = verifyHostLicenseBlob(row.license_blob, hostLicensePublicKeyFromPrivate(pem));
+  if (!verified.ok || verified.payload.instanceId !== instanceId) return null;
+  return { blob: row.license_blob, exp: verified.payload.exp };
+}
+
+/** Latest expiry on file for an instance, any payer (push entitlement only). */
+function longestLicenseExp(db: ControlDb, instanceId: string): { blob: string; exp: number } | null {
+  return rowLicenseExp(longestHostLicenseForInstance(db, instanceId), instanceId);
 }
 
 export function createControlApp(db: ControlDb) {
@@ -226,6 +291,116 @@ export function createControlApp(db: ControlDb) {
     });
   });
 
+  const mothershipRate = createRateLimiter(60, 60 * 60 * 1000);
+  /** New relay trials (instance ids control has never seen) per client per day. */
+  const newTrialRate = createRateLimiter(3, 24 * 60 * 60 * 1000);
+
+  /**
+   * Mothership → control: newest signed license for this instance. Delivers
+   * Stripe renewals (signed on invoice.paid) without email or manual pasting.
+   */
+  app.post("/v1/host-license/latest", (req, res) => {
+    if (!mothershipRate(req)) return res.status(429).json({ error: "Too many requests" });
+    const instanceId = String(req.body?.instanceId || "").trim();
+    const blob = String(req.body?.license || "").trim();
+    if (!isMothershipInstanceId(instanceId) || !blob) {
+      return res.status(400).json({ error: "instanceId and license required" });
+    }
+    const presented = presentedLicense(instanceId, blob);
+    if (!presented.ok) return res.status(presented.status).json({ error: presented.error });
+    // Only this license's payer's renewals — never another buyer's blob for the same instance id.
+    const owner = hostLicenseRowByBlob(db, instanceId, blob);
+    const latest = owner?.stripe_customer_id
+      ? rowLicenseExp(longestHostLicenseForCustomer(db, instanceId, owner.stripe_customer_id), instanceId)
+      : null;
+    if (!latest || latest.exp <= presented.exp) {
+      return res.json({ license: null, expires_at: isoFromSec(presented.exp) });
+    }
+    res.json({ license: latest.blob, expires_at: isoFromSec(latest.exp) });
+  });
+
+  /**
+   * Mothership → control: short-lived token the push relay accepts. Covers the
+   * 30-day trial (from this instance's first push-relay request) and a paid
+   * license through expiry + 30-day grace. Lapsed instances get 402; their
+   * Mothership keeps working and apps ring while open.
+   */
+  app.post("/v1/push/token", (req, res) => {
+    if (!mothershipRate(req)) return res.status(429).json({ error: "Too many requests" });
+    const pem = hostLicensePrivateKey();
+    if (!pem) return res.status(503).json({ error: "HOST_LICENSE_PRIVATE_KEY not configured" });
+    const instanceId = String(req.body?.instanceId || "").trim();
+    if (!isMothershipInstanceId(instanceId)) {
+      return res.status(400).json({ error: "Valid mothership instance id required (phinst_…)" });
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    let licensedEnd = 0;
+    const blob = String(req.body?.license || "").trim();
+    if (blob) {
+      const presented = presentedLicense(instanceId, blob);
+      if (!presented.ok) return res.status(presented.status).json({ error: presented.error });
+      const onFile = longestLicenseExp(db, instanceId);
+      licensedEnd = Math.max(presented.exp, onFile?.exp || 0) + PUSH_GRACE_DAYS * 86400;
+    }
+    if (!licensedEnd && !pushRelayInstanceKnown(db, instanceId) && !newTrialRate(req)) {
+      return res.status(429).json({ error: "Too many new trials from this network" });
+    }
+    const { firstSeenAt } = touchPushRelayInstance(db, instanceId);
+    const trialEnd = Math.floor(Date.parse(firstSeenAt) / 1000) + PUSH_TRIAL_DAYS * 86400;
+    const entitlementEnd = Math.max(licensedEnd, trialEnd);
+    if (entitlementEnd <= nowSec) {
+      return res.status(402).json({ error: "push_not_entitled", entitlement_end: isoFromSec(entitlementEnd) });
+    }
+    const basis = licensedEnd > nowSec ? "licensed" : "trial";
+    const exp = Math.min(nowSec + PUSH_TOKEN_MAX_TTL_SEC, entitlementEnd);
+    const token = signPushRelayToken({ v: 1, kind: "push", iid: instanceId, basis, iat: nowSec, exp }, pem);
+    res.json({
+      token,
+      expires_at: isoFromSec(exp),
+      entitlement_end: isoFromSec(entitlementEnd),
+      kind: basis,
+    });
+  });
+
+  /**
+   * Mothership → control: Stripe customer portal for the host's subscription
+   * (cancel at period end, update card, invoices). Self-serve cancellation.
+   */
+  app.post("/v1/host-license/portal", async (req, res) => {
+    if (!mothershipRate(req)) return res.status(429).json({ error: "Too many requests" });
+    try {
+      const instanceId = String(req.body?.instanceId || "").trim();
+      const blob = String(req.body?.license || "").trim();
+      if (!isMothershipInstanceId(instanceId) || !blob) {
+        return res.status(400).json({ error: "instanceId and license required" });
+      }
+      const presented = presentedLicense(instanceId, blob);
+      if (!presented.ok) return res.status(presented.status).json({ error: presented.error });
+      // The payer of the presented license only (see hostLicenseRowByBlob).
+      const row = hostLicenseRowByBlob(db, instanceId, blob);
+      if (!row?.stripe_customer_id || row.stripe_customer_id.startsWith("admin_")) {
+        return res.status(404).json({ error: "No billing account for this license (it was not bought through Stripe)" });
+      }
+      const requested = String(req.body?.returnUrl || "").trim();
+      const returnUrl = /^https:\/\/\S{4,300}$/i.test(requested)
+        ? requested
+        : String(
+            process.env.HOST_LICENSE_PORTAL_RETURN_URL ||
+              process.env.STRIPE_PORTAL_RETURN_URL ||
+              "https://phonehome.pages.dev/"
+          ).trim();
+      const configuration = String(process.env.STRIPE_HOST_PORTAL_CONFIGURATION || "").trim();
+      const session = await stripeClient().billingPortal.sessions.create({
+        customer: row.stripe_customer_id,
+        return_url: returnUrl,
+        ...(configuration ? { configuration } : {}),
+      });
+      res.json({ url: session.url });
+    } catch (error) {
+      res.status(502).json({ error: error instanceof Error ? error.message : "Billing portal unavailable" });
+    }
+  });
+
   /**
    * Free / ops path: issue a signed host license without Stripe (admin token).
    * Use for lab soak + until Stripe test keys are pasted.
@@ -237,7 +412,7 @@ export function createControlApp(db: ControlDb) {
       const instanceId = String(req.body?.instanceId || req.body?.instance_id || "").trim();
       const email = String(req.body?.email || "ops@phonehome.local").trim().toLowerCase();
       if (!instanceId) return res.status(400).json({ error: "instanceId required" });
-      if (!/^phinst_[a-f0-9]{16,}$/i.test(instanceId) && instanceId !== "*") {
+      if (!isMothershipInstanceId(instanceId)) {
         return res.status(400).json({ error: "Valid mothership instance id required (phinst_…)" });
       }
       const prior = latestHostLicenseForInstance(db, instanceId);

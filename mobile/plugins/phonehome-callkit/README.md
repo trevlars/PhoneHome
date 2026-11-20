@@ -67,6 +67,7 @@ npx cap sync
 * [`getMigrateTransfer()`](#getmigratetransfer)
 * [`setMigrateTransfer(...)`](#setmigratetransfer)
 * [`clearMigrateTransfer()`](#clearmigratetransfer)
+* [`getPushKey()`](#getpushkey)
 * [`addListener('voipToken' | 'voipTokenInvalid' | 'inviteLink' | 'apnsToken' | 'apnsTokenInvalid' | 'incomingPush' | 'incomingAlert' | 'callAnswered' | 'callEnded' | 'nativeRemoteEnded' | 'callStarted' | 'callConnected' | 'callHeld' | 'audioActivated' | 'audioDeactivated' | 'nativeLocalAnswer' | 'nativeIceCandidate' | 'nativeConnectionState' | 'nativeMediaStat', ...)`](#addlistenervoiptoken--voiptokeninvalid--invitelink--apnstoken--apnstokeninvalid--incomingpush--incomingalert--callanswered--callended--nativeremoteended--callstarted--callconnected--callheld--audioactivated--audiodeactivated--nativelocalanswer--nativeicecandidate--nativeconnectionstate--nativemediastat-)
 * [Interfaces](#interfaces)
 * [Type Aliases](#type-aliases)
@@ -660,6 +661,22 @@ clearMigrateTransfer() => Promise<{ cleared: boolean; }>
 --------------------
 
 
+### getPushKey()
+
+```typescript
+getPushKey() => Promise<{ pushKey: string; kid: string; }>
+```
+
+Base64 push payload key for the current Mothership (HKDF-derived per Mothership from a
+device secret that never leaves the Keychain) and its key id. Register `pushKey` with the
+push token so the Mothership can end-to-end encrypt push contents. Empty on web / when no
+Mothership is set. Never log it.
+
+**Returns:** <code>Promise&lt;{ pushKey: string; kid: string; }&gt;</code>
+
+--------------------
+
+
 ### addListener('voipToken' | 'voipTokenInvalid' | 'inviteLink' | 'apnsToken' | 'apnsTokenInvalid' | 'incomingPush' | 'incomingAlert' | 'callAnswered' | 'callEnded' | 'nativeRemoteEnded' | 'callStarted' | 'callConnected' | 'callHeld' | 'audioActivated' | 'audioDeactivated' | 'nativeLocalAnswer' | 'nativeIceCandidate' | 'nativeConnectionState' | 'nativeMediaStat', ...)
 
 ```typescript
@@ -806,7 +823,7 @@ addListener(eventName: "voipToken" | "voipTokenInvalid" | "inviteLink" | "apnsTo
 
 | Prop           | Type                 | Description                                                                                                                                                                                                  |
 | -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`url`**      | <code>string</code>  | Full HTTPS origin, e.g. https://mothership.example:8443                                                                                                                                                    |
+| **`url`**      | <code>string</code>  | Full HTTPS origin, e.g. https://mothership.example:8443                                                                                                                                                      |
 | **`reload`**   | <code>boolean</code> | When true (default), reload the WebView to the new origin after save.                                                                                                                                        |
 | **`openPath`** | <code>string</code>  | Optional path+query to open on first load after save (e.g. `/?join=…`). Origin is still what we persist; this only shapes the WebView navigation so share tokens survive the hop from the bundled Cap shell. |
 

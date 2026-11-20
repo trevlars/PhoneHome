@@ -17,7 +17,13 @@ RUN npm ci \
   && cd bridged && npm ci --omit=dev
 
 COPY . .
-RUN npm run build -w web
+# Hosted-service URLs are baked into server/dist/service-urls.json at build time
+# (see server/scripts/write-service-urls.mjs); empty = no push relay / renewals.
+ARG PHONEHOME_CONTROL_URL=
+ARG PUSH_GATEWAY_URL=
+# The supervisor runs server/dist/index.js, so the server must be compiled here.
+RUN npm run build -w web \
+  && PHONEHOME_CONTROL_URL="$PHONEHOME_CONTROL_URL" PUSH_GATEWAY_URL="$PUSH_GATEWAY_URL" npm run build -w server
 
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh

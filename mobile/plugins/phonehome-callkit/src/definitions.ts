@@ -202,6 +202,13 @@ export interface PhoneHomeCallKitPlugin {
   getMigrateTransfer(): Promise<{ json: string }>;
   setMigrateTransfer(options: SetMigrateTransferOptions): Promise<{ saved: boolean }>;
   clearMigrateTransfer(): Promise<{ cleared: boolean }>;
+  /**
+   * Base64 push payload key for the current Mothership (HKDF-derived per Mothership from a
+   * device secret that never leaves the Keychain) and its key id. Register `pushKey` with the
+   * push token so the Mothership can end-to-end encrypt push contents. Empty on web / when no
+   * Mothership is set. Never log it.
+   */
+  getPushKey(): Promise<{ pushKey: string; kid: string }>;
   addListener(
     eventName:
       | "voipToken"

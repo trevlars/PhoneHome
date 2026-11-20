@@ -43,6 +43,9 @@ jobs:
       - name: Build app + DMG
         env:
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          # Baked into server/dist/service-urls.json (push relay + license renewals).
+          PHONEHOME_CONTROL_URL: ${{ vars.PHONEHOME_CONTROL_URL }}
+          PUSH_GATEWAY_URL: ${{ vars.PUSH_GATEWAY_URL }}
         run: |
           chmod +x macos/Scripts/*.sh
           if [[ -z "${DEVELOPER_ID_APP:-}" ]]; then

@@ -102,6 +102,7 @@ test("alert push body defaults to incoming_call", () => {
     })
   ) as { type: string; aps: { alert: { body: string }; badge?: number } };
   assert.equal(parsed.type, "incoming_call");
-  assert.equal(parsed.aps.alert.body, "Call from Dad");
+  // Default alert text never names the caller (iOS shows it as-is on the lock screen).
+  assert.equal(parsed.aps.alert.body, "Incoming call");
   assert.equal(parsed.aps.badge, undefined);
 });

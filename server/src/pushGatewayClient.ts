@@ -7,7 +7,9 @@ import {
   type ApnsSendResult,
   type VoipPushPayload,
 } from "./apnsVoip.js";
+import { invalidateSelfHostPushToken, selfHostPushToken } from "./controlPlaneClient.js";
 import { getManagedEntitlements } from "./managedEntitlements.js";
+import { serviceUrls } from "./serviceUrls.js";
 
 function base64url(input: Buffer | string): string {
   return Buffer.from(input)
@@ -17,18 +19,29 @@ function base64url(input: Buffer | string): string {
     .replace(/\//g, "_");
 }
 
-function gatewayConfig(): { url: string; instanceId: string; secret: string } | null {
-  const url = String(process.env.PUSH_GATEWAY_URL || "").trim().replace(/\/+$/, "");
+type GatewayConfig =
+  | { url: string; mode: "managed"; instanceId: string; secret: string }
+  | { url: string; mode: "selfhost" };
+
+/**
+ * Managed Motherships authenticate with an instance secret (HS256). Self-hosted
+ * Motherships authenticate with a short-lived token from the control plane,
+ * issued while the trial or host license covers the push relay.
+ */
+function gatewayConfig(): GatewayConfig | null {
+  const { pushGatewayUrl: url, controlUrl } = serviceUrls();
+  if (!url) return null;
   const instanceId = String(process.env.MOTHERSHIP_INSTANCE_ID || "").trim();
   const secret = String(process.env.MOTHERSHIP_INSTANCE_SECRET || "");
-  if (!url) return null;
-  if (!/^https:\/\//i.test(url) && process.env.NODE_ENV === "production") {
-    throw new Error("PUSH_GATEWAY_URL must use HTTPS in production");
+  if (instanceId || secret) {
+    if (!instanceId || secret.length < 24) {
+      throw new Error("Managed push requires MOTHERSHIP_INSTANCE_ID and a strong instance secret");
+    }
+    return { url, mode: "managed", instanceId, secret };
   }
-  if (!instanceId || secret.length < 24) {
-    throw new Error("Managed push requires MOTHERSHIP_INSTANCE_ID and a strong instance secret");
-  }
-  return { url, instanceId, secret };
+  // A hub holding its own Apple key (e.g. the developer lab) pushes to Apple directly.
+  if (!controlUrl || apnsConfigured()) return null;
+  return { url, mode: "selfhost" };
 }
 
 function instanceToken(instanceId: string, secret: string): string {
@@ -60,9 +73,21 @@ async function gatewayPush(
       ? sendLocalVoipPush(deviceToken, payload as VoipPushPayload, storedEnv)
       : sendLocalAlertPush(deviceToken, payload as AlertPushPayload, storedEnv);
   }
-  const entitlements = getManagedEntitlements();
-  if (entitlements && !entitlements.iosPush) {
-    return { ok: false, status: 402, reason: "ios-push-not-entitled" };
+  let bearer: string;
+  if (cfg.mode === "managed") {
+    const entitlements = getManagedEntitlements();
+    if (entitlements && !entitlements.iosPush) {
+      return { ok: false, status: 402, reason: "ios-push-not-entitled" };
+    }
+    bearer = instanceToken(cfg.instanceId, cfg.secret);
+  } else {
+    const token = await selfHostPushToken();
+    if (!token) {
+      // Trial/license no longer covers the relay (or control unreachable): the app
+      // still rings while open; analog phones and voicemail are unaffected.
+      return { ok: false, status: 402, reason: "push-relay-not-entitled" };
+    }
+    bearer = token;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
@@ -70,7 +95,7 @@ async function gatewayPush(
     const response = await fetch(`${cfg.url}/v1/push/ios/${kind}`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${instanceToken(cfg.instanceId, cfg.secret)}`,
+        authorization: `Bearer ${bearer}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({
@@ -83,6 +108,7 @@ async function gatewayPush(
       }),
       signal: controller.signal,
     });
+    if (cfg.mode === "selfhost" && response.status === 401) invalidateSelfHostPushToken();
     const result = (await response.json()) as ApnsSendResult;
     return {
       ok: Boolean(result.ok),
@@ -98,6 +124,17 @@ async function gatewayPush(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** How pushes leave this Mothership (diagnostics and tests). */
+export function pushDeliveryMode(): "managed-relay" | "selfhost-relay" | "direct-apns" | "none" {
+  try {
+    const cfg = gatewayConfig();
+    if (cfg) return cfg.mode === "managed" ? "managed-relay" : "selfhost-relay";
+  } catch {
+    return "none";
+  }
+  return apnsConfigured() ? "direct-apns" : "none";
 }
 
 export function pushDeliveryConfigured(): boolean {

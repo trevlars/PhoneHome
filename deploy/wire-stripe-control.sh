@@ -26,7 +26,7 @@ if [[ -z "${STRIPE_SECRET_KEY:-}" ]]; then
   exit 1
 fi
 
-echo "==> Ensure \$20/year host-license price exists"
+echo "==> Ensure \$25/year host-license price exists"
 PRICE_LINE="$(
   cd "$ROOT" && STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY" node control/scripts/create-host-license-price.mjs
 )"

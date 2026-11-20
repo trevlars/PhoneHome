@@ -106,9 +106,9 @@ Most parents **join** someone else's Mothership as a new Pod. You only run a Mot
 ### For hosts
 
 - **Self-host Mothership** — **HAOS add-on**, Docker / Unraid, Mac / Linux / Windows service, or **Proxmox VE** LXC
-- **30-day free trial** → **$25/year** host license ([`/trial`](web/src/trial.html) · [`/buy`](web/src/buy.html) · [`docs/host-license.md`](docs/host-license.md))
+- **30-day free trial** → **$25/year** host license ([`/trial`](web/src/trial.html) · [`/buy`](web/src/buy.html) · [`docs/host-license.md`](docs/host-license.md)). Nothing is switched off if it lapses: calls, house phones, settings, export, and deletion keep working; the license keeps the push relay ringing closed iPhones and funds support.
 - **Vs Tin Can (stack cost, late 2026):** Tin Can handset ~$135 + Party Line ~$9.99/mo (~$100–$120/yr); PhoneHome softphone free, or ~$40 HT801 + ~$10–$40 analog + **$25/yr** software (year-1 analog ≈ $75–$105)
-- **[Download bundles](https://phonehome.pages.dev/downloads.html)** — trial packages; paid updates while licensed · [GitHub Releases](https://github.com/trevlars/PhoneHome/releases/latest)
+- **[Download bundles](https://phonehome.pages.dev/downloads.html)** — trial packages; updates free for everyone · [GitHub Releases](https://github.com/trevlars/PhoneHome/releases/latest)
 - **HTTPS + TURN** guides — Cloudflare Tunnel, Caddy, coturn
 - **HT801 analog path** — FreePBX sync, one-tap provision, SIP TLS + SRTP forced
 - **Invite card PDF** — [`deploy/invite-card.html`](deploy/invite-card.html) for printing QR + code for relatives

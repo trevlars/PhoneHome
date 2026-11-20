@@ -49,6 +49,64 @@ export function issueAnnualLicensePayload(opts: {
   return payload;
 }
 
+/** Verification key derived from the signing key (control holds only the private PEM). */
+export function hostLicensePublicKeyFromPrivate(privateKeyPem: string): crypto.KeyObject {
+  return crypto.createPublicKey(crypto.createPrivateKey(privateKeyPem));
+}
+
+/** Verify a signed host license; rejects wildcard instance ids and non-license tokens. */
+export function verifyHostLicenseBlob(
+  blob: string,
+  publicKey: crypto.KeyObject | string
+): { ok: true; payload: HostLicensePayload } | { ok: false; error: string } {
+  const parts = String(blob || "").trim().split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return { ok: false, error: "Invalid license format" };
+  try {
+    const key = typeof publicKey === "string" ? crypto.createPublicKey(publicKey) : publicKey;
+    const good = crypto.verify(null, Buffer.from(parts[0], "utf8"), key, Buffer.from(parts[1], "base64url"));
+    if (!good) return { ok: false, error: "License signature invalid" };
+    const payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as HostLicensePayload;
+    if (payload.v !== 1 || payload.kind !== "licensed") return { ok: false, error: "Unsupported license version" };
+    if (!payload.instanceId || !payload.exp) return { ok: false, error: "License missing fields" };
+    if (String(payload.instanceId).trim() === "*") return { ok: false, error: "Wildcard licenses are not accepted" };
+    return { ok: true, payload };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "License verify failed" };
+  }
+}
+
+/** Push-relay token claims. kind "push" so it can never verify as a license (and vice versa). */
+export type PushRelayTokenPayload = {
+  v: 1;
+  kind: "push";
+  /** Mothership instance id (phinst_…). */
+  iid: string;
+  /** "trial" or "licensed" — informational for logs. */
+  basis: "trial" | "licensed";
+  iat: number;
+  exp: number;
+};
+
+/** Max push-token lifetime; Motherships refresh before expiry. */
+export const PUSH_TOKEN_MAX_TTL_SEC = 7 * 86400;
+export const PUSH_TRIAL_DAYS = 30;
+export const PUSH_GRACE_DAYS = 30;
+
+export function signPushRelayToken(payload: PushRelayTokenPayload, privateKeyPem: string): string {
+  const body = b64url(Buffer.from(JSON.stringify(payload), "utf8"));
+  const sig = crypto.sign(null, Buffer.from(body, "utf8"), crypto.createPrivateKey(privateKeyPem));
+  return `${body}.${b64url(sig)}`;
+}
+
+/**
+ * Instance ids exactly as self-hosted Motherships generate them on first boot
+ * (`phinst_` + 24 lowercase hex). Exact match, so case variants and longer aliases of
+ * one id can't mint extra relay trials.
+ */
+export function isMothershipInstanceId(value: string): boolean {
+  return /^phinst_[0-9a-f]{24}$/.test(value);
+}
+
 export function spinoffPromoCode(): string {
   return String(process.env.HOST_LICENSE_SPINOFF_PROMO || "OWNMS5").trim().toUpperCase();
 }
