@@ -416,10 +416,10 @@
 
     <script>
       const params = new URLSearchParams(location.search);
-      const CONTROL =
-        params.get("control") ||
-        localStorage.getItem("ph_control_url") ||
-        "https://mothership.example:8443";
+      // Checkout goes through this site's /v1/host-license proxy (a Pages Function), so the
+      // control plane's address never reaches the browser. ph_control_url is a test override;
+      // there is deliberately no URL parameter, so a link can't send checkout somewhere else.
+      const CONTROL = localStorage.getItem("ph_control_url") || location.origin;
 
       const promo = String(params.get("promo") || params.get("promoCode") || "").trim().toUpperCase();
       const ref = String(params.get("ref") || params.get("referral") || "").trim().toUpperCase();

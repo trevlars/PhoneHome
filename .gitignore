@@ -47,3 +47,6 @@ macos/Mothership/Resources/mothership/
 
 # Python tooling (web/scripts/generate-icons.py)
 __pycache__/
+
+# Real storefront values (support address, control-plane origin). Never commit.
+deploy/storefront.local.env
