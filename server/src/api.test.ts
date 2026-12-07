@@ -2997,7 +2997,7 @@ test("invited ATA rows rewrite a mothership LAN SIP host to SIP_PUBLIC_HOST", ()
     assert.match(xml, /<P31>1<\/P31>/);
     assert.match(xml, /<P90>\{/);
     assert.match(xml, /<P4200>\{/);
-    assert.doesNotMatch(xml, /10\.0\.5\.105/);
+    assert.doesNotMatch(xml, /192\.168\.2\.105/);
 
     recordAtaConfigDownload(db, quinn.id);
     const afterDl = getAtaByLineId(db, quinn.id)!;

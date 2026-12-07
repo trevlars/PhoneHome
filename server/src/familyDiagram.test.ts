@@ -406,7 +406,7 @@ test("grandparent phones are mode=grandparent: set on provision, kept on edit, b
       )
       .all(avery, f.id("Casey"), f.id("Drew"), f.id("Jordan")) as { label: string }[]
   ).map((r) => r.label);
-  assert.deepEqual(averyBook.sort(), ["Jordan", "Casey", "Drew"], "Grandma sees her kids by name, not Mom/Dad");
+  assert.deepEqual(averyBook.sort(), ["Casey", "Drew", "Jordan"], "Grandma sees her kids by name, not Mom/Dad");
 
   f.db.prepare(`UPDATE lines SET mode = 'parent' WHERE id = ?`).run(avery);
   assert.equal(syncGrandparentLineModes(f.db), 1, "legacy parent-mode GP row restamped");
