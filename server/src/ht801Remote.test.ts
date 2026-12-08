@@ -39,11 +39,11 @@ test("ht801LoginFailMessage explains remainN and locked", () => {
 });
 
 test("ht801UnreachableMessage includes IP and distinguishes refuse vs TLS", () => {
-  assert.match(ht801UnreachableMessage("192.168.1.42", "connect ECONNREFUSED 192.168.1.42:443"), /10\.0\.4\.42/);
+  assert.match(ht801UnreachableMessage("192.168.1.42", "connect ECONNREFUSED 192.168.1.42:443"), /192\.168\.1\.42/);
   assert.match(ht801UnreachableMessage("192.168.1.42", "connect ECONNREFUSED"), /router|sticker/i);
   assert.doesNotMatch(ht801UnreachableMessage("192.168.1.42", "connect ECONNREFUSED"), /same Wi/);
   assert.match(ht801UnreachableMessage("192.168.1.42", "unable to verify the first certificate"), /HTTPS/i);
-  assert.match(ht801UnreachableMessage("192.168.1.43", "fetch failed"), /10\.0\.4\.43/);
+  assert.match(ht801UnreachableMessage("192.168.1.43", "fetch failed"), /192\.168\.1\.43/);
 });
 
 test("assertPrivateAtaHost allows home LAN only", () => {
@@ -136,7 +136,7 @@ test("pushHt801Config maps network errors to IP-aware message", async () => {
         fetchImpl,
       }),
     (err: unknown) => {
-      assert.match((err as Error).message, /10\.0\.4\.43/);
+      assert.match((err as Error).message, /192\.168\.1\.43/);
       assert.match((err as Error).message, /router|sticker/i);
       assert.doesNotMatch((err as Error).message, /same Wi/);
       return true;
