@@ -8627,8 +8627,9 @@ function allowlistEntryOnKidCircle(entry) {
 }
 
 /**
- * TestFlight review contact is Cameron↔test only.
- * Hide on kid pads and on every non-Cameron account (server also strips, belt-and-suspenders).
+ * TestFlight review login is visible only to its review contact, the account the
+ * server marks with is_test_review_contact (PHONEHOME_REVIEW_CONTACT_USERNAME).
+ * Hide on kid pads and on every other account (server also strips, belt-and-suspenders).
  */
 function isHiddenTestReviewContact(entry, hh = state.households[0]) {
   const dir = state.directory.find((d) => d.id === entry?.target_line_id);
@@ -8637,8 +8638,7 @@ function isHiddenTestReviewContact(entry, hh = state.households[0]) {
     Boolean(dir?.is_test_review) ||
     /^test$/i.test(String(entry?.label || "").trim());
   if (!review) return false;
-  const username = String(state.user?.username || "").toLowerCase();
-  if (username !== "cameron") return true;
+  if (!state.user?.is_test_review_contact) return true;
   if (isKidExperience()) return true;
   const active = (hh?.lines || []).find((l) => l.id === state.activeLineId);
   if (active && (active.mode || "parent") === "child") return true;

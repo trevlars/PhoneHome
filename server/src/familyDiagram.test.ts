@@ -268,7 +268,13 @@ test("each kid’s house phone is independent — no slot for another kid’s fr
   f.db.close();
 });
 
-test("review account: Test reaches Cameron’s phone only — never his kids or anyone else", () => {
+test("review account: Test reaches Cameron’s phone only — never his kids or anyone else", (t) => {
+  const prevContact = process.env.PHONEHOME_REVIEW_CONTACT_USERNAME;
+  t.after(() => {
+    if (prevContact === undefined) delete process.env.PHONEHOME_REVIEW_CONTACT_USERNAME;
+    else process.env.PHONEHOME_REVIEW_CONTACT_USERNAME = prevContact;
+  });
+  process.env.PHONEHOME_REVIEW_CONTACT_USERNAME = "cameron";
   const f = buildSampleFamilies();
   f.db.prepare(`UPDATE users SET username = 'cameron' WHERE id = ?`).run(f.cameron);
   const test = registerParent(f.db, "Test", { username: "test", password: "password1" }).user.id;
