@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Pages Functions for the phonehome.pages.dev storefront. Deployed by scripts/deploy-storefront.mjs."
+}

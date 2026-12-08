@@ -204,10 +204,8 @@
     <script>
       const params = new URLSearchParams(location.search);
       const sessionId = params.get("session_id");
-      const control =
-        params.get("control") ||
-        localStorage.getItem("ph_control_url") ||
-        "https://mothership.example:8443";
+      // Same-origin license lookup through this site's /v1/host-license proxy (see buy.html).
+      const control = localStorage.getItem("ph_control_url") || location.origin;
       const statusEl = document.getElementById("session-status");
       const box = document.getElementById("license-box");
 
