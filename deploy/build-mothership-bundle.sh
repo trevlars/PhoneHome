@@ -149,10 +149,53 @@ if [[ "$PLATFORM" == "win-x64" ]]; then
   cp "$ROOT/deploy/mothership-bundle/install-mothership.ps1" "$BUNDLE/install-mothership.ps1"
 fi
 
+# Print a bsdtar, 7z or zip command that can write a zip, best first. GNU tar
+# cannot: given -a and a .zip name it writes a plain tar. Git Bash puts GNU tar
+# first in PATH, so every win-x64 "zip" through v0.1.15 was a tar that Windows
+# could not open. macOS tar and Windows' own tar.exe are bsdtar.
+zip_tool() {
+  local t
+  for t in tar bsdtar /c/Windows/System32/tar.exe; do
+    if command -v "$t" >/dev/null 2>&1 && "$t" --version 2>/dev/null | grep -q bsdtar; then
+      printf '%s\n' "$t"
+      return 0
+    fi
+  done
+  for t in 7z zip; do
+    if command -v "$t" >/dev/null 2>&1; then
+      printf '%s\n' "$t"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# zip_dir <archive.zip> <dir>: zip <dir>, both relative to the current
+# directory (Windows tools then need no path conversion), and check the result.
+zip_dir() {
+  local out="$1" dir="$2" tool
+  tool="$(zip_tool)" || { echo "error: no zip tool found (bsdtar, 7z or zip)" >&2; return 1; }
+  case "$tool" in
+    7z) 7z a -tzip -bd "$out" "$dir" >/dev/null ;;
+    zip) zip -qry "$out" "$dir" ;;
+    *) "$tool" -a -cf "$out" "$dir" ;;
+  esac
+  # A zip begins with a local file header, "PK\3\4".
+  if [[ "$(head -c 4 "$out" | od -An -tx1 | tr -d ' \n')" != "504b0304" ]]; then
+    echo "error: $tool did not write a zip archive: $out" >&2
+    return 1
+  fi
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -tq "$out" >/dev/null || { echo "error: $out fails unzip -t" >&2; return 1; }
+  fi
+  echo "==> zipped with $tool"
+}
+
 mkdir -p "$OUT_DIR"
 if [[ "$PLATFORM" == "win-x64" || "$PLATFORM" == darwin-* ]]; then
-  # .zip — Finder-friendly on Mac; Git Bash tar -a on Windows.
-  (cd "$STAGE" && tar -acf "$OUT_DIR/${ARCHIVE_BASE}.zip" phonehome-mothership)
+  # .zip — Finder- and Explorer-friendly.
+  (cd "$STAGE" && zip_dir "${ARCHIVE_BASE}.zip" phonehome-mothership)
+  mv "$STAGE/${ARCHIVE_BASE}.zip" "$OUT_DIR/${ARCHIVE_BASE}.zip"
   echo "==> Wrote $OUT_DIR/${ARCHIVE_BASE}.zip"
 else
   tar -czf "$OUT_DIR/${ARCHIVE_BASE}.tar.gz" -C "$STAGE" phonehome-mothership
