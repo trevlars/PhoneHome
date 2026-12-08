@@ -6,6 +6,9 @@
 #   - One deploy at a time (lock directory on the PVE host).
 #   - Refuses uncommitted changes in deployed paths so what is live is always a
 #     commit. PHONEHOME_DEPLOY_DIRTY=1 overrides for a lab-only experiment.
+#   - Ships only files git tracks (deploy/deploy-tarball.sh). Untracked and
+#     gitignored files, such as local credentials and build output, never
+#     reach the CT.
 #   - Waits for FreePBX to report zero active channels before restarting
 #     services or reloading FreePBX (PHONEHOME_DEPLOY_WAIT_SECS, default 300).
 #     PHONEHOME_DEPLOY_FORCE=1 skips the wait and drops live calls.
@@ -181,33 +184,11 @@ echo "==> Sync to CT $CTID via $PVE"
 # made by an older mkdir here stayed 755 and let coturn's user read all of it.
 ssh "$PVE" "pct exec $CTID -- mkdir -p /opt/kids-landline /var/lib/kids-landline && pct exec $CTID -- chmod 700 /var/lib/kids-landline"
 
-# COPYFILE_DISABLE: skip macOS AppleDouble (._*) junk in the tar stream.
-# Favicons live under web/src and are copied to web/public by npm run build -w web;
-# do not add excludes for favicon* / *.ico / *.png — that would drop the hub icons.
-# Exclude native/desktop build trees — they balloon the stream past ~1GB and
-# break SSH mid-tar (Write error / Broken pipe). CT only needs server/web/bridged.
-export COPYFILE_DISABLE=1
-tar -C "$ROOT" -cf - \
-  --exclude .git \
-  --exclude .cursor \
-  --exclude node_modules \
-  --exclude data \
-  --exclude macos \
-  --exclude 'mobile/build' \
-  --exclude 'mobile/ios' \
-  --exclude 'mobile/app-store' \
-  --exclude 'mobile/android/.gradle' \
-  --exclude 'mobile/android/build' \
-  --exclude 'mobile/android/app/build' \
-  --exclude 'mobile/android/local.properties' \
-  --exclude 'mobile/android/app/google-services.json' \
-  --exclude '*.mobileprovision' \
-  --exclude '**/node_modules' \
-  --exclude '**/data' \
-  --exclude '**/DerivedData' \
-  --exclude '**/._*' \
-  --exclude '._*' \
-  . | ssh -o ServerAliveInterval=10 -o ServerAliveCountMax=12 "$PVE" \
+# Only files git tracks are shipped, never untracked or gitignored ones (local
+# credentials, build output, logs). The file list and the excluded trees are in
+# deploy/deploy-tarball.sh. Extraction never deletes, so a file removed from the
+# repo stays on the CT until someone removes it there.
+"$ROOT/deploy/deploy-tarball.sh" "$ROOT" | ssh -o ServerAliveInterval=10 -o ServerAliveCountMax=12 "$PVE" \
     "pct exec $CTID -- tar -C /opt/kids-landline -xf -"
 
 ssh "$PVE" "pct exec $CTID -- bash -s" <<'REMOTE'
