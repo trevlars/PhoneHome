@@ -14,10 +14,15 @@
 # A new file in a lab experiment (PHONEHOME_DEPLOY_DIRTY=1) ships once it is
 # staged with `git add`.
 #
-# usage: deploy/deploy-tarball.sh <repo-root> > tree.tar
+# The release bundle (deploy/build-mothership-bundle.sh) and the macOS app
+# stage (macos/Scripts/stage-mothership-resources.sh) build from this stream
+# too, passing more --exclude options to leave out the trees they do not ship.
+#
+# usage: deploy/deploy-tarball.sh <repo-root> [--exclude <pattern>]... > tree.tar
 set -euo pipefail
 
-root="${1:?usage: $0 <repo-root>}"
+root="${1:?usage: $0 <repo-root> [--exclude <pattern>]...}"
+shift
 cd "$root"
 
 # No macOS AppleDouble (._*) entries in the stream.
@@ -51,4 +56,5 @@ git ls-files -z --cached |
     --exclude '**/DerivedData' \
     --exclude '**/._*' \
     --exclude '._*' \
+    "$@" \
     --null -T -

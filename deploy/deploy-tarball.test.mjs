@@ -30,6 +30,9 @@ function repo(t) {
     "package.json",
     "server/src/index.ts",
     "server/src/gone.ts",
+    "server/src/controlPlane.ts",
+    "control/src/index.ts",
+    "docs/lab/bench.md",
     "web/src/app.js",
     "web/src/icon.svg",
     "docs/with space.md",
@@ -62,8 +65,8 @@ function repo(t) {
   return root;
 }
 
-function stream(root) {
-  const r = spawnSync("bash", [SCRIPT, root], { maxBuffer: 64 * 1024 * 1024 });
+function stream(root, extra = []) {
+  const r = spawnSync("bash", [SCRIPT, root, ...extra], { maxBuffer: 64 * 1024 * 1024 });
   assert.equal(r.status, 0, r.stderr.toString());
   assert.equal(r.stderr.toString(), "", "no tar warnings");
   return r.stdout;
@@ -82,9 +85,12 @@ test("ships exactly the tracked and staged files that exist, minus the excluded 
     ".gitignore",
     "bridged/freepbx/extensions_custom.conf",
     "bridged/src/new.mjs",
+    "control/src/index.ts",
+    "docs/lab/bench.md",
     "docs/with space.md",
     "mobile/scripts/asc.env.example",
     "package.json",
+    "server/src/controlPlane.ts",
     "server/src/index.ts",
     "web/src/app.js",
     "web/src/icon-link.svg",
@@ -106,6 +112,19 @@ test("tracked files ship with their working-tree content, and symlinks stay syml
   execFileSync("tar", ["-xf", "-", "-C", out], { input: stream(root) });
   assert.equal(readFileSync(join(out, "server/src/index.ts"), "utf8"), "edited in the working tree\n");
   assert.equal(readlinkSync(join(out, "web/src/icon-link.svg")), "icon.svg");
+});
+
+test("extra --exclude options drop whole path components at any depth, and nothing else", (t) => {
+  // The release bundle and the macOS app stage leave out control/, lab/ and the
+  // like this way; a file whose name only starts with one of them must stay.
+  const root = repo(t);
+  const all = names(stream(root));
+  const trimmed = names(stream(root, ["--exclude", "control", "--exclude", "lab"]));
+  assert.deepEqual(
+    trimmed,
+    all.filter((n) => !n.startsWith("control/") && !n.startsWith("docs/lab/")),
+  );
+  assert.ok(trimmed.includes("server/src/controlPlane.ts"));
 });
 
 test("fails loudly outside a git checkout", (t) => {
