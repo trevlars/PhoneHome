@@ -3519,7 +3519,18 @@ test("Drew (North) invites Morgan → West Pod; Sam multi-Pod; Circles stay guar
   );
 });
 
-test("test review account only ever sees and calls Cameron", () => {
+function useReviewContactEnv(t: { after: (fn: () => void) => void }, value: string | undefined): void {
+  const prev = process.env.PHONEHOME_REVIEW_CONTACT_USERNAME;
+  t.after(() => {
+    if (prev === undefined) delete process.env.PHONEHOME_REVIEW_CONTACT_USERNAME;
+    else process.env.PHONEHOME_REVIEW_CONTACT_USERNAME = prev;
+  });
+  if (value === undefined) delete process.env.PHONEHOME_REVIEW_CONTACT_USERNAME;
+  else process.env.PHONEHOME_REVIEW_CONTACT_USERNAME = value;
+}
+
+test("test review account only ever sees and calls Cameron", (t) => {
+  useReviewContactEnv(t, "cameron");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kl-"));
   const db = openDb(path.join(dir, "t.db"));
 
@@ -3539,7 +3550,7 @@ test("test review account only ever sees and calls Cameron", () => {
   addAllowlist(db, hhTest.id, cameronLine.id, "Cameron", { actorUserId: tester.user.id });
   assert.throws(
     () => addAllowlist(db, hhTest.id, strangerLine.id, "Nope", { actorUserId: tester.user.id }),
-    /only contact Cameron/i
+    /only contact its review contact/i
   );
 
   // Pollute circle the way invite sync used to — scrub + canViewerSeeLine must hide them.
@@ -3578,7 +3589,7 @@ test("test review account only ever sees and calls Cameron", () => {
   // Bidirectional: other families must never see Test, even with polluted allowlist/circle.
   assert.throws(
     () => addAllowlist(db, hhS.id, testLine.id, "Test", { actorUserId: stranger.user.id }),
-    /only available to Cameron/i
+    /only available to its review contact/i
   );
   db.prepare(
     `INSERT OR REPLACE INTO allowlist (id, household_id, target_line_id, label, speed_dial, favorite, always_allow, created_at)
@@ -3634,6 +3645,30 @@ test("test review account only ever sees and calls Cameron", () => {
       ?.is_test_review,
     true
   );
+});
+
+test("review login reaches nobody until PHONEHOME_REVIEW_CONTACT_USERNAME names its contact", (t) => {
+  useReviewContactEnv(t, undefined);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kl-review-"));
+  const db = openDb(path.join(dir, "t.db"));
+  const robin = registerParent(db, "Robin", { username: "robin", password: "password1" });
+  const tester = registerParent(db, "Test", { username: "test", password: "password1" });
+  const hhR = createHousehold(db, robin.user.id, "South");
+  const hhTest = createHousehold(db, tester.user.id, "Tester");
+  const robinLine = addLine(db, hhR.id, robin.user.id, "Robin's phone");
+  addLine(db, hhTest.id, tester.user.id, "Test's phone");
+
+  assert.equal(publicUser(robin.user).is_test_review_contact, undefined);
+  assert.throws(
+    () => addAllowlist(db, hhTest.id, robinLine.id, "Robin", { actorUserId: tester.user.id }),
+    /only contact its review contact/i
+  );
+
+  process.env.PHONEHOME_REVIEW_CONTACT_USERNAME = " Robin ";
+  assert.equal(publicUser(robin.user).is_test_review_contact, true);
+  assert.equal(publicUser(tester.user).is_test_review_contact, undefined);
+  addAllowlist(db, hhTest.id, robinLine.id, "Robin", { actorUserId: tester.user.id });
+  assert.equal(canViewerSeeLine(db, tester.user.id, robinLine.id), true);
 });
 
 test("kids see Mom/Dad only for guardians; Pod adults are Aunt/Uncle + first name", () => {

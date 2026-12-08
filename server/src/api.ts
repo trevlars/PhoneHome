@@ -171,6 +171,8 @@ export type PublicUser = {
   profile_role?: string | null;
   /** Dedicated kid login / child-only account — never parent setup UX. */
   is_child_only?: boolean;
+  /** The one account that may see and call the App Store review login. */
+  is_test_review_contact?: boolean;
 };
 
 export function publicUser(user: User, opts?: { isChildOnly?: boolean }): PublicUser {
@@ -184,6 +186,7 @@ export function publicUser(user: User, opts?: { isChildOnly?: boolean }): Public
     profile_role: user.profile_role ?? null,
   };
   if (opts?.isChildOnly !== undefined) out.is_child_only = opts.isChildOnly;
+  if (isTestReviewContactUsername(user.username)) out.is_test_review_contact = true;
   return out;
 }
 
@@ -389,8 +392,20 @@ export function isChildOnlyAccount(db: Database.Database, userId: string): boole
 
 /** App Store / TestFlight review login — hard-locked to one contact forever. */
 export const TEST_REVIEW_USERNAME = "test";
-/** Only contact the review account may see or call — and the only person who may see Test. */
-export const TEST_REVIEW_CONTACT_USERNAME = "cameron";
+/**
+ * The only account the review login may see or call, and the only account that
+ * may see the review login. Each Mothership sets its own with
+ * PHONEHOME_REVIEW_CONTACT_USERNAME. Unset means the review login reaches
+ * nobody but itself.
+ */
+export function testReviewContactUsername(): string {
+  return String(process.env.PHONEHOME_REVIEW_CONTACT_USERNAME || "").trim().toLowerCase();
+}
+
+function isTestReviewContactUsername(username: string | null | undefined): boolean {
+  const contact = testReviewContactUsername();
+  return Boolean(contact && username && username.toLowerCase() === contact);
+}
 
 export function isTestReviewAccount(db: Database.Database, userId: string): boolean {
   const u = db.prepare(`SELECT username FROM users WHERE id = ?`).get(userId) as
@@ -403,7 +418,7 @@ export function isTestReviewContactAccount(db: Database.Database, userId: string
   const u = db.prepare(`SELECT username FROM users WHERE id = ?`).get(userId) as
     | { username: string | null }
     | undefined;
-  return Boolean(u?.username && u.username.toLowerCase() === TEST_REVIEW_CONTACT_USERNAME);
+  return isTestReviewContactUsername(u?.username);
 }
 
 function testReviewUserIdForLine(db: Database.Database, line: Line): string | null {
@@ -417,7 +432,7 @@ export function isTestReviewLineId(db: Database.Database, lineId: string): boole
   return Boolean(line && testReviewUserIdForLine(db, line));
 }
 
-/** Own lines + every line owned by username `cameron`. Nothing else — ever. */
+/** Own lines + the review contact's own phone. Nothing else — ever. */
 export function testReviewAllowedLineIds(db: Database.Database, testUserId: string): Set<string> {
   const ids = new Set<string>();
   for (const row of db
@@ -425,14 +440,17 @@ export function testReviewAllowedLineIds(db: Database.Database, testUserId: stri
     .all(testUserId, testUserId) as { id: string }[]) {
     ids.add(row.id);
   }
-  const cameron = db
-    .prepare(`SELECT id FROM users WHERE lower(IFNULL(username, '')) = ?`)
-    .get(TEST_REVIEW_CONTACT_USERNAME) as { id: string } | undefined;
-  if (cameron) {
-    // Cameron’s own phone only — never kid lines he owns (Alex + Riley).
+  const contactUsername = testReviewContactUsername();
+  const contact = contactUsername
+    ? (db
+        .prepare(`SELECT id FROM users WHERE lower(IFNULL(username, '')) = ?`)
+        .get(contactUsername) as { id: string } | undefined)
+    : undefined;
+  if (contact) {
+    // The contact's own phone only — never kid lines they own.
     for (const row of db
       .prepare(`SELECT id FROM lines WHERE owner_user_id = ? AND IFNULL(mode, 'parent') = 'parent'`)
-      .all(cameron.id) as { id: string }[]) {
+      .all(contact.id) as { id: string }[]) {
       ids.add(row.id);
     }
   }
@@ -454,7 +472,7 @@ function listTestReviewLineIds(db: Database.Database): string[] {
   return ids;
 }
 
-/** Review softphone is invisible to everyone except Test and Cameron. */
+/** Review softphone is invisible to everyone except Test and the review contact. */
 export function canViewerAccessTestReviewLine(
   db: Database.Database,
   viewerUserId: string,
@@ -471,19 +489,19 @@ export function assertTestReviewMayContactLine(
 ): void {
   if (isTestReviewAccount(db, userId)) {
     if (!testReviewAllowedLineIds(db, userId).has(lineId)) {
-      throw new Error("Test account may only contact Cameron");
+      throw new Error("The review account may only contact its review contact");
     }
     return;
   }
   if (isTestReviewLineId(db, lineId) && !isTestReviewContactAccount(db, userId)) {
-    throw new Error("Test account is only available to Cameron");
+    throw new Error("The review account is only available to its review contact");
   }
 }
 
 /**
  * Self-heal bidirectional isolation:
- * - Test’s allowlist/circle → Cameron + self only
- * - Test’s line stripped from every other family’s allowlist/circle (Cameron kept)
+ * - Test’s allowlist/circle → the review contact + self only
+ * - Test’s line stripped from every other family’s allowlist/circle (the contact's kept)
  */
 export function scrubTestReviewVisibility(db: Database.Database, userId: string): void {
   if (isTestReviewAccount(db, userId)) {
@@ -3370,7 +3388,7 @@ export function addLineToSphere(
   if (!sphere) throw new Error("Circle not found");
   const line = db.prepare(`SELECT id FROM lines WHERE id = ?`).get(lineId);
   if (!line) throw new Error("Unknown line");
-  // Silent skip for invite/sync paths — review account circle stays Cameron-only.
+  // Silent skip for invite/sync paths — review account circle stays contact-only.
   if (
     isTestReviewAccount(db, sphere.owner_user_id) &&
     !testReviewAllowedLineIds(db, sphere.owner_user_id).has(lineId)
@@ -3378,7 +3396,7 @@ export function addLineToSphere(
     return;
   }
   // Review softphone must never join a parent circle (kids inherit those lists).
-  // Only the test account’s own circle may contain it; Cameron keeps it on allowlist only.
+  // Only the test account’s own circle may contain it; the contact keeps it on allowlist only.
   if (isTestReviewLineId(db, lineId) && !isTestReviewAccount(db, sphere.owner_user_id)) {
     return;
   }
@@ -3708,11 +3726,11 @@ export function canViewerSeeLine(
   const target = db.prepare(`SELECT * FROM lines WHERE id = ?`).get(targetLineId) as Line | undefined;
   if (!target) return false;
 
-  // Review account: Cameron + self only — never transitive circle / invite discovery.
+  // Review account: the review contact + self only — never transitive circle / invite discovery.
   if (isTestReviewAccount(db, viewerUserId)) {
     return testReviewAllowedLineIds(db, viewerUserId).has(targetLineId);
   }
-  // Everyone except Cameron: Test’s softphone does not exist.
+  // Everyone except the review contact: Test’s softphone does not exist.
   if (testReviewUserIdForLine(db, target)) {
     return isTestReviewContactAccount(db, viewerUserId);
   }
@@ -7397,7 +7415,7 @@ export function canCall(
 
 /** Review-account and grandparent rules — who may ever reach whom (no clocks). */
 function contactGatePre(db: Database.Database, from: Line, to: Line): CanCallResult {
-  // Review softphone: only Cameron ↔ test, never anyone else (even if allowlist drifts).
+  // Review softphone: only the review contact ↔ test, never anyone else (even if allowlist drifts).
   const testUserId = testReviewUserIdForLine(db, from) || testReviewUserIdForLine(db, to);
   if (testUserId) {
     const allowed = testReviewAllowedLineIds(db, testUserId);
@@ -7428,7 +7446,7 @@ function contactGatePre(db: Database.Database, from: Line, to: Line): CanCallRes
 
 /** Family / allowlist / Circle rules — who may ever reach whom (no clocks). */
 function contactGateTail(db: Database.Database, from: Line, to: Line): CanCallResult {
-  // Review account ↔ Cameron’s phone: the pre-gate already limited it to exactly that pair.
+  // Review account ↔ the contact's phone: the pre-gate already limited it to exactly that pair.
   if (testReviewUserIdForLine(db, from) || testReviewUserIdForLine(db, to)) return { ok: true };
   const fromIsKid = lineModeOf(from) === "child";
   const toIsKid = lineModeOf(to) === "child";
