@@ -45,7 +45,7 @@ test("Circle filter keeps Alex↔Quinn and drops kids outside Circles", () => {
   const stranger = "stranger";
   const canTalk = (a: string, b: string) => {
     const pair = a < b ? `${a}|${b}` : `${b}|${a}`;
-    return pair === "quinn|alex";
+    return pair === "alex|quinn";
   };
   const members = [alex, quinn, stranger];
   assert.deepEqual(filterCircleTalkPeers(members, alex, canTalk), [quinn]);
@@ -63,7 +63,7 @@ test("analog Circle peers are Circle-filtered and analog-only", () => {
     const pair = [a, b].sort().join("|");
     return (
       pair === "alex|riley" ||
-      pair === "quinn|alex" ||
+      pair === "alex|quinn" ||
       pair === "quinn|riley"
     );
   };

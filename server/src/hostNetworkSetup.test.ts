@@ -20,7 +20,7 @@ test("normalizeDuckDnsDomain strips FQDN and URL junk", () => {
 });
 
 test("duckDnsPublicOrigin builds https origin", () => {
-  assert.equal(duckDnsPublicOrigin("trevlars"), "https://mothership.example:8443");
+  assert.equal(duckDnsPublicOrigin("mothership"), "https://mothership.duckdns.org:8443");
   assert.equal(duckDnsPublicOrigin("x", "443"), "https://x.duckdns.org");
 });
 

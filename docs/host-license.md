@@ -92,9 +92,18 @@ A license is bound to one mothership instance id (generated on first boot). Movi
 - Checkout shows an auto-renewal disclosure next to the pay button (`custom_text.submit`)
 - Env: `HOST_LICENSE_SPINOFF_PROMO=OWNMS5`, `HOST_LICENSE_REFERRAL_CREDIT_CENTS=300`
 
-Storefront pages in-repo: `web/src/trial.html`, `buy.html`, `downloads.html`, `buy-success.html`, `terms.html`, `refund.html` (also mirrored under `web/storefront-pages/` for Cloudflare Pages). Production alias `phonehome.pages.dev` tracks the Pages **`main`** branch — deploy with:
+Storefront pages in-repo: `web/src/trial.html`, `buy.html`, `downloads.html`, `buy-success.html`, `terms.html`, `refund.html` (also mirrored under `web/storefront-pages/` for Cloudflare Pages). Production alias `phonehome.pages.dev` tracks the Pages **`main`** branch.
 
-`npx wrangler pages deploy web/storefront-pages --project-name=phonehome --branch=main`
+The checked-in pages contain placeholders on purpose: `support@example.com`, and no control-plane address. `buy.html` and `buy-success.html` call the same-origin proxy in `web/storefront-functions/` (a Pages Function), which forwards only checkout and the license lookup to the `CONTROL_ORIGIN` secret. Deploy with the script, not raw `wrangler pages deploy`. A raw deploy publishes the placeholders and skips the proxy, which breaks checkout.
+
+```bash
+wrangler pages secret put CONTROL_ORIGIN --project-name phonehome   # once; e.g. https://control.your-domain:8443
+echo 'SUPPORT_EMAIL=you@your-domain' >> deploy/storefront.local.env  # gitignored
+npm run deploy:storefront                                           # production
+npm run deploy:storefront -- --branch preview-x                     # preview URL only
+```
+
+The script refuses to upload while any placeholder remains or, for production, while `CONTROL_ORIGIN` is unset.
 
 ## HAOS
 

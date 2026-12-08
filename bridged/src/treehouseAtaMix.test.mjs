@@ -13,8 +13,8 @@ test("analogEdgesToLink only connects present Circle peers", () => {
 
 test("analogAnnounceTargets includes child and linked peers", () => {
   assert.deepEqual(analogAnnounceTargets("alex", ["quinn", "riley"]).sort(), [
-    "quinn",
     "alex",
+    "quinn",
     "riley",
   ]);
   assert.deepEqual(analogAnnounceTargets("alex", []), ["alex"]);

@@ -53,7 +53,7 @@ test("buildHt801ConfigXml includes SIP TLS + SRTP P-values", () => {
   assert.match(xml, /<mac>000b82aabbcc<\/mac>/);
   assert.match(xml, /<P271>1<\/P271>/);
   assert.match(xml, /<P31>1<\/P31>/); // SIP Registration (not just Account Active)
-  assert.match(xml, /<P47>10\.0\.5\.105:5061<\/P47>/);
+  assert.match(xml, /<P47>192\.168\.2\.105:5061<\/P47>/);
   assert.match(xml, /<P35>2001<\/P35>/);
   assert.match(xml, /<P36>2001<\/P36>/);
   assert.match(xml, /<P34>example-sip-pass<\/P34>/);

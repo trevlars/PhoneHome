@@ -12,8 +12,13 @@
 #   - HT801 check-sync makes each adapter re-provision and restart, and the first
 #     calls after that have lost the house uplink. It only runs with
 #     PHONEHOME_ATA_SYNC=1, for provisioning changes.
-#   - FreePBX reloads only when bridged/freepbx or the FreePBX helpers changed
-#     (PHONEHOME_FREEPBX_SYNC=1 forces one).
+#   - FreePBX: bridged/freepbx is rendered with this site's SIP host and
+#     local_net (deploy/freepbx-overlay.mjs) and compared with what is live on
+#     the FreePBX CT. Only files that differ are pushed, and Asterisk reloads only
+#     when one of its configs really changed (comments are ignored).
+#     PHONEHOME_FREEPBX_SYNC=1 pushes every Asterisk file and reloads anyway;
+#     PHONEHOME_FREEPBX_SYNC=skip leaves FreePBX and the PVE helpers alone;
+#     FREEPBX_LOCAL_NET=<cidr,...|none> replaces local_net (default: keep live).
 set -euo pipefail
 
 PVE="${1:-}"
@@ -31,7 +36,8 @@ if ! ssh "$PVE" "find $DEPLOY_LOCK -maxdepth 0 -mmin +45 -exec rm -rf {} + 2>/de
   echo "Could not take $DEPLOY_LOCK on $PVE: another PhoneHome deploy is running (or SSH failed)." >&2
   exit 1
 fi
-trap 'ssh "$PVE" "rm -rf $DEPLOY_LOCK" >/dev/null 2>&1 || true' EXIT
+FREEPBX_TMP=""
+trap 'ssh "$PVE" "rm -rf $DEPLOY_LOCK" >/dev/null 2>&1 || true; [[ -n "$FREEPBX_TMP" ]] && rm -rf "$FREEPBX_TMP"' EXIT
 
 DEPLOY_REV="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 # web/public is build output; web/storefront-pages is the marketing site (not served by the CT).
@@ -89,8 +95,91 @@ echo "==> Pre-deploy analog media smoke (blocks bridged regressions)"
 echo "==> Building web assets locally"
 (cd "$ROOT" && npm run build -w web)
 
+# FreePBX plan. Nothing on FreePBX or the PVE host changes here, and a site
+# that cannot be rendered stops the deploy before the CT is touched.
+# Never copy the checked-in example values (mothership.example, an example
+# local_net) over a working FreePBX, and reload only when an Asterisk config
+# would really change: each full reload risks an Asterisk crash that drops every
+# family's calls and registrations (Oct 4: res_digium_phone reload, pjproject
+# assert).
+FREEPBX_MODE="${PHONEHOME_FREEPBX_SYNC:-0}"
+FREEPBX_PUSHES=""
+FREEPBX_RELOAD=no
+FREEPBX_HELPERS=""
+SIP_HOST=""
+CT_IP=""
+list_or_none() { if [[ -n "$1" ]]; then cut -f"$2" <<<"$1" | paste -sd' ' -; else echo none; fi; }
+if [[ "$FREEPBX_MODE" == "skip" ]]; then
+  echo "==> PHONEHOME_FREEPBX_SYNC=skip: FreePBX CT $FREEPBX_CT and the PVE helpers stay as they are"
+else
+  echo "==> FreePBX plan: render this site's overlay and compare it with CT $FREEPBX_CT"
+  # The SIP name kids-landline runs with. Drop-ins set it as
+  # Environment=SIP_PUBLIC_HOST=..., so read the running service first.
+  SIP_HOST="$(ssh "$PVE" "pct exec $CTID -- bash -s" <<'EOS'
+pid="$(systemctl show -p MainPID --value kids-landline 2>/dev/null || true)"
+host=""
+if [[ -n "$pid" && "$pid" != "0" && -r "/proc/$pid/environ" ]]; then
+  host="$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^SIP_PUBLIC_HOST=//p' | head -1)"
+fi
+if [[ -z "$host" ]]; then
+  host="$(cat /var/lib/kids-landline/phonehome.env /etc/systemd/system/kids-landline.service.d/*.conf 2>/dev/null \
+    | sed -nE 's/^(Environment=)?"?SIP_PUBLIC_HOST="?([^" ]+).*/\2/p' | tail -1)"
+fi
+printf '%s\n' "$host"
+EOS
+)"
+  CT_IP="$(ssh -n "$PVE" "pct exec $CTID -- hostname -I" | awk '{print $1}')"
+  FREEPBX_TMP="$(mktemp -d "${TMPDIR:-/tmp}/phonehome-freepbx.XXXXXX")"
+  mkdir -p "$FREEPBX_TMP/live"
+  FREEPBX_FILES="$(node "$ROOT/deploy/freepbx-overlay.mjs" files)"
+  while IFS=$'\t' read -r name dest _kind _perms; do
+    rc=0
+    ssh -n "$PVE" "pct exec $FREEPBX_CT -- sh -c '[ -e $dest ] || exit 3; cat $dest'" \
+      > "$FREEPBX_TMP/live/$name" || rc=$?
+    if [[ "$rc" == 3 ]]; then
+      rm -f "$FREEPBX_TMP/live/$name"
+    elif [[ "$rc" != 0 ]]; then
+      echo "Could not read $dest from FreePBX CT $FREEPBX_CT (exit $rc). Not deploying." >&2
+      exit 1
+    fi
+  done <<<"$FREEPBX_FILES"
+  PLAN_ARGS=(plan --repo "$ROOT/bridged/freepbx" --live "$FREEPBX_TMP/live" --out "$FREEPBX_TMP/out" --sip-host "$SIP_HOST")
+  if [[ -n "${FREEPBX_LOCAL_NET:-}" ]]; then PLAN_ARGS+=(--local-net "$FREEPBX_LOCAL_NET"); fi
+  if [[ "$FREEPBX_MODE" == "1" ]]; then PLAN_ARGS+=(--force); fi
+  if ! FREEPBX_PLAN="$(node "$ROOT/deploy/freepbx-overlay.mjs" "${PLAN_ARGS[@]}")"; then
+    echo "Refusing to deploy: the FreePBX overlay could not be rendered for this site (see above)." >&2
+    echo "PHONEHOME_FREEPBX_SYNC=skip deploys the app and leaves FreePBX untouched." >&2
+    exit 1
+  fi
+  FREEPBX_PUSHES="$(awk -F'\t' '$1 == "push"' <<<"$FREEPBX_PLAN")"
+  FREEPBX_RELOAD="$(awk -F'\t' '$1 == "reload" {print $2}' <<<"$FREEPBX_PLAN")"
+  # Helpers that the PVE syncd and FreePBX run: repo file|where|dest|mode.
+  while IFS='|' read -r src where dest mode; do
+    want="$(shasum -a 256 "$ROOT/deploy/$src" | cut -d' ' -f1)"
+    if [[ "$where" == pve ]]; then
+      have="$(ssh -n "$PVE" "sha256sum $dest 2>/dev/null | cut -d' ' -f1" || true)"
+    else
+      have="$(ssh -n "$PVE" "pct exec $FREEPBX_CT -- sha256sum $dest 2>/dev/null | cut -d' ' -f1" || true)"
+    fi
+    if [[ "$want" != "$have" ]]; then
+      FREEPBX_HELPERS+="${src}"$'\t'"${where}"$'\t'"${dest}"$'\t'"${mode}"$'\n'
+    fi
+  done <<'HELPERS'
+phonehome-set-sip-secret.py|pve|/usr/local/sbin/phonehome-set-sip-secret|755
+phonehome-freepbx-syncd.py|pve|/usr/local/sbin/phonehome-freepbx-syncd|755
+phonehome-freepbx-syncd.service|pve|/etc/systemd/system/phonehome-freepbx-syncd.service|644
+phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
+HELPERS
+  FREEPBX_HELPERS="${FREEPBX_HELPERS%$'\n'}"
+  echo "FreePBX files to push: $(list_or_none "$FREEPBX_PUSHES" 2). Asterisk reload: $FREEPBX_RELOAD."
+  echo "FreePBX helpers to install: $(list_or_none "$FREEPBX_HELPERS" 1,2 | tr '\t' '@')."
+fi
+
 echo "==> Sync to CT $CTID via $PVE"
-ssh "$PVE" "pct exec $CTID -- mkdir -p /opt/kids-landline /var/lib/kids-landline"
+# The data dir holds the family DB, its backups, voicemails and avatars. Keep it
+# root-only, as proxmox-lxc-setup.sh and docker-entrypoint.sh already do; a dir
+# made by an older mkdir here stayed 755 and let coturn's user read all of it.
+ssh "$PVE" "pct exec $CTID -- mkdir -p /opt/kids-landline /var/lib/kids-landline && pct exec $CTID -- chmod 700 /var/lib/kids-landline"
 
 # COPYFILE_DISABLE: skip macOS AppleDouble (._*) junk in the tar stream.
 # Favicons live under web/src and are copied to web/public by npm run build -w web;
@@ -170,141 +259,132 @@ REMOTE
 
 # FreePBX runs before the service restart: kids-landline re-syncs every line
 # through phonehome-set-sip-secret on start, so the new helper must be live first.
-# Each full FreePBX reload risks an Asterisk crash (Oct 4: res_digium_phone reload,
-# pjproject assert) that drops every family's calls and registrations. Only
-# reload when the FreePBX inputs changed since the last applied deploy.
-FREEPBX_STAMP=/etc/phonehome/freepbx-overlay.sha256
-FREEPBX_HASH="$(cd "$ROOT" && {
-  git ls-files -z bridged/freepbx | xargs -0 cat
-  cat deploy/phonehome-set-sip-secret.py deploy/phonehome-freepbx-syncd.py deploy/phonehome-freepbx-syncd.service
-} | shasum -a 256 | cut -d' ' -f1)"
-LIVE_FREEPBX_HASH="$(ssh -n "$PVE" "cat $FREEPBX_STAMP 2>/dev/null" || true)"
-if [[ "$FREEPBX_HASH" == "$LIVE_FREEPBX_HASH" && "${PHONEHOME_FREEPBX_SYNC:-0}" != "1" ]]; then
-  echo "==> FreePBX inputs unchanged since the last deploy; no FreePBX reload. Force with PHONEHOME_FREEPBX_SYNC=1."
-else
-wait_for_no_calls "reload FreePBX"
+# Only what the plan above found different is installed, and Asterisk reloads
+# only when one of its configs changed.
+if [[ "$FREEPBX_MODE" != "skip" ]]; then
+  if [[ -n "$FREEPBX_PUSHES" || -n "$FREEPBX_HELPERS" ]]; then
+    wait_for_no_calls "update FreePBX"
+  fi
 
-echo "==> FreePBX syncd + set-sip-secret (remote media_address for new ATAs)"
-# Keep PVE syncd + FreePBX helper in lockstep with the repo. Missing
-# PHONEHOME_PUBLIC_MEDIA_IP / SIP_PUBLIC_HOST here used to create remote
-# extensions that ring with no audio (SDP advertised FreePBX LAN IP).
-scp -q "$ROOT/deploy/phonehome-set-sip-secret.py" "$ROOT/deploy/phonehome-freepbx-syncd.py" \
-  "$ROOT/deploy/phonehome-freepbx-syncd.service" "$PVE:/tmp/"
-ssh "$PVE" "bash -s" <<SYNC
+  SYNCD_RESTART=0
+  if [[ -n "$FREEPBX_HELPERS" ]]; then
+    echo "==> FreePBX helpers"
+    while IFS=$'\t' read -r src where dest mode; do
+      scp -q "$ROOT/deploy/$src" "$PVE:/tmp/phonehome-helper.$src"
+      if [[ "$where" == pve ]]; then
+        ssh -n "$PVE" "install -m $mode /tmp/phonehome-helper.$src $dest && rm -f /tmp/phonehome-helper.$src"
+        if [[ "$src" == phonehome-freepbx-syncd.* ]]; then SYNCD_RESTART=1; fi
+      else
+        ssh -n "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-helper.$src $dest --perms 0$mode && rm -f /tmp/phonehome-helper.$src"
+      fi
+      echo "installed $src -> $where:$dest"
+    done <<<"$FREEPBX_HELPERS"
+  fi
+
+  # Syncd settings on the PVE host. Missing PHONEHOME_PUBLIC_MEDIA_IP /
+  # SIP_PUBLIC_HOST here used to create remote extensions that ring with no
+  # audio (SDP advertised the FreePBX LAN IP), so a failed public lookup keeps
+  # the address that is already there instead of dropping it.
+  echo "==> FreePBX syncd settings (SIP host and public media IP for remote adapters)"
+  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' CT_IP='$CT_IP' bash -s" <<'SYNC'
 set -euo pipefail
-install -m 755 /tmp/phonehome-set-sip-secret.py /usr/local/sbin/phonehome-set-sip-secret
-install -m 755 /tmp/phonehome-freepbx-syncd.py /usr/local/sbin/phonehome-freepbx-syncd
-install -m 644 /tmp/phonehome-freepbx-syncd.service /etc/systemd/system/phonehome-freepbx-syncd.service
-pct push ${FREEPBX_CT} /tmp/phonehome-set-sip-secret.py /usr/local/sbin/phonehome-set-sip-secret
-pct exec ${FREEPBX_CT} -- chmod 755 /usr/local/sbin/phonehome-set-sip-secret
-mkdir -p /etc/phonehome
 ENV=/etc/phonehome/freepbx-syncd.env
-# Preserve token/allowed; refresh media host/IP from the PhoneHome CT.
-SIP_HOST=\$(pct exec ${CTID} -- bash -lc "grep -hE '^SIP_PUBLIC_HOST=' /etc/systemd/system/kids-landline.service.d/*.conf /var/lib/kids-landline/phonehome.env 2>/dev/null | head -1 | cut -d= -f2-" || true)
-SIP_HOST=\${SIP_HOST:-mothership.example}
-# System DNS is often a LAN rewrite of the public SIP name (AdGuard → mothership).
+mkdir -p /etc/phonehome
+# System DNS is often a LAN rewrite of the public SIP name (AdGuard -> mothership).
 # That address must not be stored as PHONEHOME_PUBLIC_MEDIA_IP.
 is_private_ipv4() {
-  local ip="\$1"
-  [[ "\$ip" =~ ^10\\. ]] && return 0
-  [[ "\$ip" =~ ^192\\.168\\. ]] && return 0
-  [[ "\$ip" =~ ^172\\.(1[6-9]|2[0-9]|3[0-1])\\. ]] && return 0
-  [[ "\$ip" =~ ^127\\. ]] && return 0
+  local ip="$1"
+  [[ "$ip" =~ ^10\. ]] && return 0
+  [[ "$ip" =~ ^192\.168\. ]] && return 0
+  [[ "$ip" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\. ]] && return 0
+  [[ "$ip" =~ ^127\. ]] && return 0
   return 1
 }
 MEDIA_IP=""
 for dns in 1.1.1.1 8.8.8.8; do
-  cand="\$(dig +short +time=2 +tries=1 A "\$SIP_HOST" @"\$dns" 2>/dev/null | awk '/^[0-9]+(\\.[0-9]+){3}\$/ {print; exit}')"
-  if [[ -n "\$cand" ]] && ! is_private_ipv4 "\$cand"; then
-    MEDIA_IP="\$cand"
+  cand="$(dig +short +time=2 +tries=1 A "$SIP_HOST" @"$dns" 2>/dev/null | awk '/^[0-9]+(\.[0-9]+){3}$/ {print; exit}')"
+  if [[ -n "$cand" ]] && ! is_private_ipv4 "$cand"; then
+    MEDIA_IP="$cand"
     break
   fi
 done
-if [[ -z "\$MEDIA_IP" ]]; then
-  echo "WARN: public A for \$SIP_HOST was missing or private. Not writing PHONEHOME_PUBLIC_MEDIA_IP." >&2
+if [[ -z "$MEDIA_IP" && -f "$ENV" ]]; then
+  MEDIA_IP="$(sed -n 's/^PHONEHOME_PUBLIC_MEDIA_IP=//p' "$ENV" | tail -1)"
+  echo "WARN: public A for $SIP_HOST was missing or private. Keeping PHONEHOME_PUBLIC_MEDIA_IP from $ENV." >&2
 fi
-if [[ ! -f "\$ENV" ]]; then
-  umask 077
-  cat > "\$ENV" <<EOF
-FREEPBX_SYNC_BIND_HOST=0.0.0.0
+if [[ -f "$ENV" ]]; then
+  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT)=' "$ENV" || true)"
+else
+  PVE_IP="$(hostname -I | awk '{print $1}')"
+  BASE="FREEPBX_SYNC_BIND_HOST=0.0.0.0
 FREEPBX_SYNC_BIND_PORT=8797
 FREEPBX_SYNC_TOKEN_FILE=/etc/phonehome/sync.token
-FREEPBX_SYNC_ALLOWED=192.168.2.106,192.168.2.31,127.0.0.1
-PHONEHOME_SET_SIP_SECRET=/usr/local/sbin/phonehome-set-sip-secret
-FREEPBX_CT=${FREEPBX_CT}
-EOF
+FREEPBX_SYNC_ALLOWED=${CT_IP},${PVE_IP},127.0.0.1
+PHONEHOME_SET_SIP_SECRET=/usr/local/sbin/phonehome-set-sip-secret"
 fi
-grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT)=' "\$ENV" > "\$ENV.tmp" || true
-mv "\$ENV.tmp" "\$ENV"
-{
-  echo "FREEPBX_CT=${FREEPBX_CT}"
-  echo "SIP_PUBLIC_HOST=\$SIP_HOST"
-  echo "PHONEHOME_SIP_PUBLIC_HOST=\$SIP_HOST"
-  [[ -n "\$MEDIA_IP" ]] && echo "PHONEHOME_PUBLIC_MEDIA_IP=\$MEDIA_IP"
-} >> "\$ENV"
-chmod 600 "\$ENV"
-systemctl daemon-reload
-systemctl enable --now phonehome-freepbx-syncd >/dev/null
-systemctl restart phonehome-freepbx-syncd
-systemctl is-active phonehome-freepbx-syncd
-echo "freepbx-syncd media: SIP_HOST=\$SIP_HOST MEDIA_IP=\${MEDIA_IP:-UNRESOLVED}"
+WANT="$(
+  if [[ -n "$BASE" ]]; then printf '%s\n' "$BASE"; fi
+  echo "FREEPBX_CT=$FREEPBX_CT"
+  echo "SIP_PUBLIC_HOST=$SIP_HOST"
+  echo "PHONEHOME_SIP_PUBLIC_HOST=$SIP_HOST"
+  if [[ -n "$MEDIA_IP" ]]; then echo "PHONEHOME_PUBLIC_MEDIA_IP=$MEDIA_IP"; fi
+)"
+if [[ "$WANT" != "$(cat "$ENV" 2>/dev/null || true)" ]]; then
+  (umask 077 && printf '%s\n' "$WANT" > "$ENV.tmp")
+  mv "$ENV.tmp" "$ENV"
+  echo "changed (public media IP: ${MEDIA_IP:+kept or resolved}${MEDIA_IP:-UNRESOLVED})"
+else
+  echo "unchanged"
+fi
 SYNC
+)"
+  echo "freepbx-syncd.env: $SYNCD_ENV"
+  if [[ "$SYNCD_ENV" == changed* ]]; then SYNCD_RESTART=1; fi
+  if [[ "$SYNCD_RESTART" == 1 ]]; then
+    ssh -n "$PVE" "systemctl daemon-reload && systemctl enable phonehome-freepbx-syncd >/dev/null 2>&1 && systemctl restart phonehome-freepbx-syncd"
+  else
+    ssh -n "$PVE" "systemctl enable --now phonehome-freepbx-syncd >/dev/null 2>&1 || true"
+  fi
+  echo "phonehome-freepbx-syncd: $(ssh -n "$PVE" "systemctl is-active phonehome-freepbx-syncd" || true)"
 
-echo "==> FreePBX CT 121 (dialplan + Flite + media cache for *98 IVR)"
-TMP_EXT="$(ssh "$PVE" mktemp /tmp/ph-ext.XXXXXX.conf)"
-TMP_FLITE="$(ssh "$PVE" mktemp /tmp/ph-flite.XXXXXX.conf)"
-TMP_NOTIFY="$(ssh "$PVE" mktemp /tmp/ph-notify.XXXXXX.conf)"
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/extensions_custom.conf $TMP_EXT"
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/flite.conf $TMP_FLITE"
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/sip_notify_custom.conf $TMP_NOTIFY"
-# Keep FreePBX RTP/TLS matched to remote ATA needs (ring/no-audio).
-# Do NOT push pjsip.aor_custom_post.conf / endpoint_custom_post.conf from the
-# repo reference — phonehome-set-sip-secret owns those live. A stale "2001 lan"
-# AOR overlay (remove_unavailable=no) stuck Alex+Riley Unavail after qualify.
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/rtp_custom.conf /tmp/phonehome-rtp_custom.conf" 2>/dev/null || true
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/pjsip.transports_custom.conf /tmp/phonehome-pjsip.transports_custom.conf" 2>/dev/null || true
-# Evidence log: SRTP unprotect failures + bridge technology per call are
-# verbose-level and invisible at FreePBX's default verbosity 0.
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/logger_logfiles_custom.conf /tmp/phonehome-logger_logfiles_custom.conf" 2>/dev/null || true
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/logrotate-phonehome-asterisk /tmp/phonehome-logrotate-asterisk" 2>/dev/null || true
-# Cleartext SIP (UDP 5060) stays LAN-only even while the eero forwards it.
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/phonehome-sip-lanonly.sh /tmp/phonehome-sip-lanonly.sh" 2>/dev/null || true
-ssh "$PVE" "pct pull $CTID /opt/kids-landline/bridged/freepbx/phonehome-sip-lanonly.service /tmp/phonehome-sip-lanonly.service" 2>/dev/null || true
-ssh "$PVE" "pct push $FREEPBX_CT $TMP_EXT /etc/asterisk/extensions_custom.conf"
-ssh "$PVE" "pct push $FREEPBX_CT $TMP_FLITE /etc/asterisk/flite.conf"
-ssh "$PVE" "pct push $FREEPBX_CT $TMP_NOTIFY /etc/asterisk/sip_notify_custom.conf"
-ssh "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-rtp_custom.conf /etc/asterisk/rtp_custom.conf" 2>/dev/null || true
-ssh "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-pjsip.transports_custom.conf /etc/asterisk/pjsip.transports_custom.conf" 2>/dev/null || true
-ssh "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-logger_logfiles_custom.conf /etc/asterisk/logger_logfiles_custom.conf" 2>/dev/null || true
-ssh "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-logrotate-asterisk /etc/logrotate.d/phonehome-asterisk" 2>/dev/null || true
-ssh "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-sip-lanonly.sh /usr/local/sbin/phonehome-sip-lanonly.sh --perms 0755" 2>/dev/null || true
-ssh "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-sip-lanonly.service /etc/systemd/system/phonehome-sip-lanonly.service --perms 0644" 2>/dev/null || true
-ssh "$PVE" "rm -f $TMP_EXT $TMP_FLITE $TMP_NOTIFY /tmp/phonehome-rtp_custom.conf /tmp/phonehome-pjsip.transports_custom.conf /tmp/phonehome-logger_logfiles_custom.conf /tmp/phonehome-logrotate-asterisk /tmp/phonehome-sip-lanonly.sh /tmp/phonehome-sip-lanonly.service"
-ssh "$PVE" "pct exec $FREEPBX_CT -- bash -lc '
-  set -e
-  if [[ -x /usr/local/sbin/phonehome-sip-lanonly.sh ]]; then
-    systemctl daemon-reload
-    systemctl enable --now phonehome-sip-lanonly.service >/dev/null 2>&1 || true
-    /usr/local/sbin/phonehome-sip-lanonly.sh || true
-  fi
-  mkdir -p /var/cache/asterisk
-  chown asterisk:asterisk /var/cache/asterisk
-  chmod 775 /var/cache/asterisk
-  asterisk -rx \"module reload app_flite.so\" >/dev/null 2>&1 || true
-  # Dialplan/flite/AOR overlays — full reload regenerates rtp_additional to 20000.
-  fwconsole reload
-  # CRITICAL: pin AFTER reload. Asterisk reads rtp_additional before rtp_custom,
-  # so custom alone never wins. Mismatch with eero UDP 10000–10200 = ring/no audio.
-  if [[ -f /etc/asterisk/rtp_additional.conf ]]; then
-    sed -i \"s/^rtpstart=.*/rtpstart=10000/\" /etc/asterisk/rtp_additional.conf || true
-    sed -i \"s/^rtpend=.*/rtpend=10200/\" /etc/asterisk/rtp_additional.conf || true
-    sed -i \"s/^strictrtp=.*/strictrtp=no/\" /etc/asterisk/rtp_additional.conf || true
-  fi
-  asterisk -rx \"module reload res_rtp_asterisk.so\" >/dev/null 2>&1 || true
-  curl -sS -o /dev/null -w \"freepbx-media-health:%{http_code}\\n\" --connect-timeout 3 http://192.168.2.106:8790/health || true
-  asterisk -rx \"rtp show settings\" 2>/dev/null | grep -E \"Port (start|end)\" || true
+  if [[ -n "$FREEPBX_PUSHES" ]]; then
+    echo "==> FreePBX CT $FREEPBX_CT overlay: $(list_or_none "$FREEPBX_PUSHES" 2) (reload: $FREEPBX_RELOAD)"
+    LANONLY=0
+    while IFS=$'\t' read -r _push name dest _kind perms; do
+      scp -q "$FREEPBX_TMP/out/$name" "$PVE:/tmp/phonehome-overlay.$name"
+      ssh -n "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-overlay.$name /tmp/phonehome-overlay.$name && rm -f /tmp/phonehome-overlay.$name"
+      # An existing file keeps its owner and mode; a new one gets $perms.
+      ssh -n "$PVE" "pct exec $FREEPBX_CT -- sh -c 'if [ -e $dest ]; then cat /tmp/phonehome-overlay.$name > $dest; else install -m $perms /tmp/phonehome-overlay.$name $dest; fi; rm -f /tmp/phonehome-overlay.$name'"
+      if [[ "$name" == phonehome-sip-lanonly.* ]]; then LANONLY=1; fi
+    done <<<"$FREEPBX_PUSHES"
+    if [[ "$LANONLY" == 1 ]]; then
+      # Cleartext SIP (UDP 5060) stays LAN-only even while the eero forwards it.
+      ssh -n "$PVE" "pct exec $FREEPBX_CT -- sh -c 'systemctl daemon-reload; systemctl enable --now phonehome-sip-lanonly.service >/dev/null 2>&1 || true; /usr/local/sbin/phonehome-sip-lanonly.sh || true'"
+    fi
+    if [[ "$FREEPBX_RELOAD" == yes ]]; then
+      ssh "$PVE" "pct exec $FREEPBX_CT -- bash -lc '
+set -e
+mkdir -p /var/cache/asterisk
+chown asterisk:asterisk /var/cache/asterisk
+chmod 775 /var/cache/asterisk
+asterisk -rx \"module reload app_flite.so\" >/dev/null 2>&1 || true
+# Dialplan/flite/AOR overlays — full reload regenerates rtp_additional to 20000.
+fwconsole reload
+# CRITICAL: pin AFTER reload. Asterisk reads rtp_additional before rtp_custom,
+# so custom alone never wins. Mismatch with eero UDP 10000–10200 = ring/no audio.
+if [[ -f /etc/asterisk/rtp_additional.conf ]]; then
+  sed -i \"s/^rtpstart=.*/rtpstart=10000/\" /etc/asterisk/rtp_additional.conf || true
+  sed -i \"s/^rtpend=.*/rtpend=10200/\" /etc/asterisk/rtp_additional.conf || true
+  sed -i \"s/^strictrtp=.*/strictrtp=no/\" /etc/asterisk/rtp_additional.conf || true
+fi
+asterisk -rx \"module reload res_rtp_asterisk.so\" >/dev/null 2>&1 || true
+curl -sS -o /dev/null -w \"freepbx-media-health:%{http_code}\\n\" --connect-timeout 3 http://$CT_IP:8790/health || true
+asterisk -rx \"rtp show settings\" 2>/dev/null | grep -E \"Port (start|end)\" || true
 '"
-ssh -n "$PVE" "mkdir -p /etc/phonehome && echo $FREEPBX_HASH > $FREEPBX_STAMP"
+    fi
+  else
+    echo "==> FreePBX CT $FREEPBX_CT overlay already matches this checkout: no FreePBX change, no reload."
+  fi
 fi
 
 wait_for_no_calls "restart kids-landline and phonehome-bridge"
