@@ -78,7 +78,9 @@ Lab canonicals for **App Store Connect** use port **443** (ASC rejects `:8443`):
 
 ## Review contact (`metadata/review_information/`)
 
-Uploaded with `upload_metadata`. Update `phone_number.txt` to your real contact number (`+1 …` format) before App Review submission.
+App Store Connect holds the real App Review contact (name, email, phone) and the review notes with this Mothership's demo address. The repo is public, so those values are not checked in, and deliver leaves a field unchanged when its file is missing. `upload_metadata` and `submit_appstore` upload only `demo_user.txt` and the password from `ASC_REVIEW_DEMO_PASSWORD` (written to the gitignored `demo_password.txt`). Set that variable whenever you run them: with a demo user and no password, deliver turns off "Sign-in required" for App Review.
+
+`review-information.example/` holds placeholder templates for a fork. Fill in real values before copying them into `metadata/review_information/`: deliver would otherwise replace the real contact and review notes in App Store Connect with the placeholders.
 
 - Sign in with your Mothership **HTTPS** URL (same as the PWA), or paste a full share link on Connect.
 - Review account: username `test` — hard-locked to contact Cameron only (`server/src/api.ts`).
