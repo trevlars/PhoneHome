@@ -1972,6 +1972,8 @@ const state = {
    * @type {boolean|null}
    */
   ataLanPush: null,
+  /** This Mothership's PUBLIC_BASE_URL from /api/health ("" until known). */
+  publicBaseUrl: "",
   /** Host license from /api/license or /api/health (trial / licensed / grace / locked). */
   hostLicense: null,
   /** @type {{ initialized?: boolean, setupCode?: string|null, license?: object }|null} */
@@ -4330,6 +4332,7 @@ async function ensurePublicHttps() {
     const data = await fetch("/api/health").then((r) => r.json());
     if (typeof data.ataLanPush === "boolean") state.ataLanPush = data.ataLanPush;
     const base = String(data.publicBaseUrl || "").replace(/\/$/, "");
+    if (base) state.publicBaseUrl = base;
     const host = location.hostname;
     const privateHost =
       /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(host) || host.endsWith(".local");
@@ -4347,6 +4350,8 @@ async function refreshHealthCaps() {
   try {
     const data = await fetch("/api/health").then((r) => r.json());
     if (typeof data.ataLanPush === "boolean") state.ataLanPush = data.ataLanPush;
+    const base = String(data.publicBaseUrl || "").replace(/\/$/, "");
+    if (base) state.publicBaseUrl = base;
     if (data.license) state.hostLicense = data.license;
   } catch {
     /* leave previous value */
@@ -4360,14 +4365,24 @@ async function refreshHealthCaps() {
   await refreshHostReferralCode();
 }
 
+/** This Mothership's public hostname (from PUBLIC_BASE_URL), or "" when unknown. */
+function publicSipHostGuess() {
+  try {
+    return state.publicBaseUrl ? new URL(state.publicBaseUrl).hostname : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Fill referralCode from control when the signed license predates `ref` claims. */
 async function refreshHostReferralCode() {
   const lic = state.hostLicense;
   const instanceId = String(lic?.instanceId || "").trim();
   if (!instanceId || lic?.referralCode) return;
   // Same-origin works when the UI is served via Caddy :8443 (/v1 → control).
-  // Lab LAN motherships fall back to the public control front door.
-  const bases = ["", "https://mothership.example:8443"];
+  // On the LAN, fall back to this Mothership's public front door (PUBLIC_BASE_URL).
+  const bases = [""];
+  if (state.publicBaseUrl && state.publicBaseUrl !== location.origin) bases.push(state.publicBaseUrl);
   for (const base of bases) {
     try {
       const res = await fetch(
@@ -12388,8 +12403,8 @@ function analogParentSectionHtml(hh, accOpen) {
             <p class="tiny">Server, MAC, caller ID, config path, disconnect. SIP passwords stay hidden. Adapter model is chosen above.</p>
             ${ataLine?.ata ? analogNeedAdapterLinkHtml() : ""}
             <label style="margin-top:8px">Server address</label>
-            <input id="ata-server" class="mono" placeholder="mothership.example" value="${escAttr(
-              state.ataFormDraft?.server || ataLine?.ata?.sip_server || "mothership.example"
+            <input id="ata-server" class="mono" placeholder="${escAttr(publicSipHostGuess() || "mothership.example")}" value="${escAttr(
+              state.ataFormDraft?.server || ataLine?.ata?.sip_server || publicSipHostGuess()
             )}" />
             <label style="margin-top:8px">Adapter MAC (optional)</label>
             <input id="ata-mac" class="mono" placeholder="000b82aabbcc" value="${escAttr(
@@ -16130,7 +16145,7 @@ function tutorialScene(id) {
       </div>`;
   }
   if (id === "invite") {
-    let demoUrl = "https://mothership.example:8443/";
+    let demoUrl = state.publicBaseUrl ? `${state.publicBaseUrl}/` : "https://mothership.example:8443/";
     try {
       if (location.protocol === "https:" && location.host) demoUrl = `${location.origin}/`;
     } catch {
@@ -23337,7 +23352,9 @@ ${
       const display_name = document.getElementById("ata-name")?.value.trim() || null;
       const model = document.querySelector("input[name=ata-model]:checked")?.value || "ht801";
       // Extension + password are server-assigned only (never sent from parent UI).
-      const body = { sip_server, mac, display_name, model };
+      // A blank server lets the Mothership use its own SIP_PUBLIC_HOST.
+      const body = { mac, display_name, model };
+      if (sip_server) body.sip_server = sip_server;
       const data = await api(`/api/households/${hh.id}/lines/${ataLine.id}/ata`, {
         method: "PUT",
         body: JSON.stringify(body),
