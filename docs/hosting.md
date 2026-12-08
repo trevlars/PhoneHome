@@ -81,8 +81,12 @@ cp deploy/phonehome-sip-tls-proxy.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now phonehome-sip-tls-proxy
 systemctl enable --now phonehome-sip-cert-sync.timer
-/usr/local/sbin/sync-phonehome-sip-cert.sh
+systemctl start phonehome-sip-cert-sync.service   # first sync; output in journalctl -u phonehome-sip-cert-sync
 ```
+
+The unit reads `SIP_PUBLIC_HOST` and `FREEPBX_CT` from `/etc/phonehome/freepbx-syncd.env`, which `deploy/proxmox-rsync.sh` writes, so run a deploy first. By hand: `SIP_HOST=<host> FREEPBX_CT=<id> /usr/local/sbin/sync-phonehome-sip-cert.sh`.
+
+The daily run pushes and reloads `res_pjsip` only when Caddy's cert or key differs from FreePBX's copy, and only while no call is up. The TLS transport has `allow_reload=yes`, so that reload rebuilds it and can drop every line's registration. A busy line or an unreachable Asterisk defers the update to the next day: exit 75, nothing changed. The script never falls back to `fwconsole reload`. `SIP_CERT_SYNC_FORCE=1` re-pushes an unchanged cert, still only when idle.
 
 Verify LE on FreePBX: `pct exec 121 -- openssl x509 -in /etc/asterisk/keys/phonehome-sip.crt -noout -issuer -ext subjectAltName` should show Let’s Encrypt + `DNS:mothership.example`.
 
