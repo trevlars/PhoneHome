@@ -176,7 +176,10 @@ HELPERS
 fi
 
 echo "==> Sync to CT $CTID via $PVE"
-ssh "$PVE" "pct exec $CTID -- mkdir -p /opt/kids-landline /var/lib/kids-landline"
+# The data dir holds the family DB, its backups, voicemails and avatars. Keep it
+# root-only, as proxmox-lxc-setup.sh and docker-entrypoint.sh already do; a dir
+# made by an older mkdir here stayed 755 and let coturn's user read all of it.
+ssh "$PVE" "pct exec $CTID -- mkdir -p /opt/kids-landline /var/lib/kids-landline && pct exec $CTID -- chmod 700 /var/lib/kids-landline"
 
 # COPYFILE_DISABLE: skip macOS AppleDouble (._*) junk in the tar stream.
 # Favicons live under web/src and are copied to web/public by npm run build -w web;
