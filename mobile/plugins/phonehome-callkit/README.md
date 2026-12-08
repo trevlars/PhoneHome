@@ -806,7 +806,7 @@ addListener(eventName: "voipToken" | "voipTokenInvalid" | "inviteLink" | "apnsTo
 
 | Prop           | Type                 | Description                                                                                                                                                                                                  |
 | -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`url`**      | <code>string</code>  | Full HTTPS origin, e.g. https://mothership.example:8443                                                                                                                                                    |
+| **`url`**      | <code>string</code>  | Full HTTPS origin, e.g. https://mothership.example:8443                                                                                                                                                      |
 | **`reload`**   | <code>boolean</code> | When true (default), reload the WebView to the new origin after save.                                                                                                                                        |
 | **`openPath`** | <code>string</code>  | Optional path+query to open on first load after save (e.g. `/?join=…`). Origin is still what we persist; this only shapes the WebView navigation so share tokens survive the hop from the bundled Cap shell. |
 
