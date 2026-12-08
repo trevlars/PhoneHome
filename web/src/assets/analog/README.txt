@@ -15,6 +15,12 @@ kid-landline-call.jpg
 analog-phone.jpg
   Generated product-style photo of a plain beige corded landline (How it works → house phone explainer).
 
+invite-qr-table.jpg
+  Generated photo of two parents at a table, one showing an invite QR on a phone
+  (Tutorial → Invite and Help → Invites). The QR on the phone encodes the public
+  storefront, https://phonehome.pages.dev/. An earlier copy encoded a real
+  Mothership address and was dropped by the Nov scrub.
+
 Invite QR codes are generated in the app. Do not check in a QR that encodes a real Mothership address.
 
 Keep copies under web/src/assets/analog/; build.mjs copies to web/public/.
