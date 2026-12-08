@@ -5,9 +5,29 @@ import path from "node:path";
 export const HOST_LICENSE_TRIAL_DAYS = 30;
 export const HOST_LICENSE_GRACE_DAYS = 30;
 export const HOST_LICENSE_YEAR_DAYS = 365;
+/** Start asking control for a renewed license this many days before expiry. */
+export const HOST_LICENSE_RENEWAL_WINDOW_DAYS = 30;
+
+/**
+ * Ed25519 public key that verifies licenses signed by the PhoneHome control plane.
+ * Public by design (verification only) — shipped in every package so paid
+ * activation works without extra configuration. HOST_LICENSE_PUBLIC_KEY /
+ * HOST_LICENSE_PUBLIC_KEY_FILE override it (lab / key rotation).
+ */
+export const DEFAULT_HOST_LICENSE_PUBLIC_KEY = [
+  "-----BEGIN PUBLIC KEY-----",
+  "MCowBQYDK2VwAyEAA5Yq99fIg46/OPu7nvn2eRSx2sDh7lgR4uioKoKFGH0=",
+  "-----END PUBLIC KEY-----",
+].join("\n");
 
 export type HostLicenseKind = "trial" | "licensed";
-export type HostLicenseState = "trial" | "licensed" | "grace" | "locked";
+/**
+ * License state is informational. No state blocks calls, settings, invites,
+ * analog phones, export, or account deletion. When a trial or license lapses,
+ * the control plane stops issuing push-relay tokens, so closed iPhones stop
+ * ringing in the background until the host renews; everything else keeps working.
+ */
+export type HostLicenseState = "trial" | "licensed" | "grace" | "expired";
 
 export type HostLicenseStatus = {
   state: HostLicenseState;
@@ -49,17 +69,22 @@ function publicKeyPem(): string {
   const file = String(process.env.HOST_LICENSE_PUBLIC_KEY_FILE || "").trim();
   if (file) {
     try {
-      return fs.readFileSync(file, "utf8").trim();
+      const fromFile = fs.readFileSync(file, "utf8").trim();
+      if (fromFile) return fromFile;
     } catch {
-      return "";
+      /* fall back to the built-in key */
     }
   }
-  // Convention: DATA_DIR/host-license.pub next to host-license.json
-  return "";
+  return DEFAULT_HOST_LICENSE_PUBLIC_KEY;
 }
 
-/** When set, skip license enforcement (lab / CI). */
+/**
+ * When set, report "licensed" and hide license prompts. Never affects calling.
+ * HOST_LICENSE_ENFORCE=0 (lab / CI), or a managed Mothership (MOTHERSHIP_INSTANCE_ID set),
+ * which is billed by its hosting subscription instead of a host license.
+ */
 export function hostLicenseEnforcementDisabled(): boolean {
+  if (String(process.env.MOTHERSHIP_INSTANCE_ID || "").trim()) return true;
   const raw = String(process.env.HOST_LICENSE_ENFORCE || "1").trim().toLowerCase();
   return raw === "0" || raw === "false" || raw === "off";
 }
@@ -110,6 +135,21 @@ export function ensureTrialStarted(dataDir: string): EntitlementFile {
   return next;
 }
 
+/** Stored signed license for this Mothership (null during trial). */
+export function readHostLicenseBlob(dataDir: string): string | null {
+  const blob = readEntitlement(dataDir)?.licenseBlob;
+  return blob && blob.trim() ? blob.trim() : null;
+}
+
+/**
+ * Stored license only while it verifies for this instance — null during the trial or for a
+ * rejected blob (e.g. a pre-upgrade "*" license), so control never sees a license it would refuse.
+ */
+export function readVerifiedHostLicenseBlob(dataDir: string): string | null {
+  const stored = readHostLicenseBlob(dataDir);
+  return stored && verifyForThisInstance(dataDir, stored).ok ? stored : null;
+}
+
 /** HAOS / Docker: paste license in options → env or `host-license.blob` file. */
 export function bootstrapHostLicenseFromEnv(dataDir: string): void {
   ensureTrialStarted(dataDir);
@@ -124,7 +164,8 @@ export function bootstrapHostLicenseFromEnv(dataDir: string): void {
     }
   }
   if (!blob) return;
-  const result = activateHostLicense(dataDir, blob);
+  // Never downgrade: an add-on option pasted last year must not replace a renewal fetched since.
+  const result = installRenewedHostLicense(dataDir, blob);
   if (!result.ok) {
     console.warn(`[host-license] bootstrap activate failed: ${result.error}`);
   }
@@ -159,33 +200,81 @@ export function verifyHostLicenseBlob(
     const good = crypto.verify(null, Buffer.from(body, "utf8"), key, fromB64url(sigB64));
     if (!good) return { ok: false, error: "License signature invalid" };
     const payload = JSON.parse(fromB64url(body).toString("utf8")) as LicensePayload;
+    // kind "licensed" only — push-relay tokens share the signing key but use kind "push".
     if (payload.v !== 1 || payload.kind !== "licensed") {
       return { ok: false, error: "Unsupported license version" };
     }
     if (!payload.instanceId || !payload.exp) return { ok: false, error: "License missing fields" };
+    if (String(payload.instanceId).trim() === "*") {
+      return { ok: false, error: "Wildcard licenses are not accepted — use a license issued for this Mothership" };
+    }
     return { ok: true, payload };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "License verify failed" };
   }
 }
 
-export function activateHostLicense(
+/** Verify a blob against this Mothership's key and instance id. */
+function verifyForThisInstance(
   dataDir: string,
   blob: string
-): { ok: true; status: HostLicenseStatus } | { ok: false; error: string } {
-  const pem = publicKeyPem();
-  if (!pem) return { ok: false, error: "HOST_LICENSE_PUBLIC_KEY is not configured on this mothership" };
-  const verified = verifyHostLicenseBlob(blob, pem);
+): { ok: true; payload: LicensePayload; ent: EntitlementFile } | { ok: false; error: string } {
+  const verified = verifyHostLicenseBlob(blob, publicKeyPem());
   if (!verified.ok) return verified;
   const ent = ensureTrialStarted(dataDir);
-  if (verified.payload.instanceId !== ent.instanceId && verified.payload.instanceId !== "*") {
+  if (verified.payload.instanceId !== ent.instanceId) {
     return {
       ok: false,
       error: `License is for instance ${verified.payload.instanceId}, this mothership is ${ent.instanceId}`,
     };
   }
-  writeEntitlement(dataDir, { ...ent, licenseBlob: blob.trim() });
+  return { ok: true, payload: verified.payload, ent };
+}
+
+export function activateHostLicense(
+  dataDir: string,
+  blob: string
+): { ok: true; status: HostLicenseStatus } | { ok: false; error: string } {
+  const checked = verifyForThisInstance(dataDir, blob);
+  if (!checked.ok) return checked;
+  writeEntitlement(dataDir, { ...checked.ent, licenseBlob: blob.trim() });
   return { ok: true, status: getHostLicenseStatus(dataDir) };
+}
+
+/** Expiry (unix seconds) of the stored license when it verifies for this instance. */
+function storedLicenseExp(dataDir: string): number | null {
+  const stored = readHostLicenseBlob(dataDir);
+  if (!stored) return null;
+  const checked = verifyForThisInstance(dataDir, stored);
+  return checked.ok ? checked.payload.exp : null;
+}
+
+/**
+ * Install a renewed license (from control or a bootstrap option) only when it
+ * verifies for this instance and expires later than the stored one.
+ */
+export function installRenewedHostLicense(
+  dataDir: string,
+  blob: string
+): { ok: true; changed: boolean; status: HostLicenseStatus } | { ok: false; error: string } {
+  const checked = verifyForThisInstance(dataDir, blob);
+  if (!checked.ok) return checked;
+  const currentExp = storedLicenseExp(dataDir);
+  if (currentExp !== null && checked.payload.exp <= currentExp) {
+    return { ok: true, changed: false, status: getHostLicenseStatus(dataDir) };
+  }
+  writeEntitlement(dataDir, { ...checked.ent, licenseBlob: blob.trim() });
+  return { ok: true, changed: true, status: getHostLicenseStatus(dataDir) };
+}
+
+/**
+ * True when a paid license is within the renewal window, in grace, or expired —
+ * the only times the Mothership asks control for a renewed license.
+ */
+export function hostLicenseRenewalDue(status: HostLicenseStatus): boolean {
+  if (status.kind !== "licensed") return false;
+  if (status.state === "grace" || status.state === "expired") return true;
+  return status.daysLeft !== null && status.daysLeft <= HOST_LICENSE_RENEWAL_WINDOW_DAYS;
 }
 
 function daysBetween(fromMs: number, toMs: number): number {
@@ -203,7 +292,7 @@ export function getHostLicenseStatus(dataDir: string, nowMs = Date.now()): HostL
       daysLeft: null,
       graceDaysLeft: null,
       buyUrl: buyUrl(),
-      message: "Host license enforcement disabled (lab)",
+      message: "Host license prompts disabled (lab)",
       referralCode: null,
     };
   }
@@ -214,7 +303,7 @@ export function getHostLicenseStatus(dataDir: string, nowMs = Date.now()): HostL
 
   if (ent.licenseBlob && pem) {
     const verified = verifyHostLicenseBlob(ent.licenseBlob, pem);
-    if (verified.ok) {
+    if (verified.ok && verified.payload.instanceId === ent.instanceId) {
       const expMs = verified.payload.exp * 1000;
       const graceEnd = expMs + HOST_LICENSE_GRACE_DAYS * 86400 * 1000;
       const referralCode = verified.payload.ref ? String(verified.payload.ref) : null;
@@ -232,27 +321,29 @@ export function getHostLicenseStatus(dataDir: string, nowMs = Date.now()): HostL
         };
       }
       if (nowMs < graceEnd) {
+        const graceDaysLeft = Math.max(0, daysBetween(nowMs, graceEnd));
         return {
           state: "grace",
           kind: "licensed",
           instanceId: ent.instanceId,
           expiresAt: new Date(expMs).toISOString(),
           daysLeft: 0,
-          graceDaysLeft: Math.max(0, daysBetween(nowMs, graceEnd)),
+          graceDaysLeft,
           buyUrl: buy,
-          message: "Host license in grace — renew soon",
+          message: `Grace period — background ringing stays on for ${graceDaysLeft} more day(s). Calls keep working either way.`,
           referralCode,
         };
       }
       return {
-        state: "locked",
+        state: "expired",
         kind: "licensed",
         instanceId: ent.instanceId,
         expiresAt: new Date(expMs).toISOString(),
         daysLeft: 0,
         graceDaysLeft: 0,
         buyUrl: buy,
-        message: "Host license expired — renew on the PhoneHome website",
+        message:
+          "License expired — calls, house phones, and settings keep working. Background ringing on closed iPhones is off.",
         referralCode,
       };
     }
@@ -275,37 +366,17 @@ export function getHostLicenseStatus(dataDir: string, nowMs = Date.now()): HostL
   }
 
   return {
-    state: "locked",
+    state: "expired",
     kind: "trial",
     instanceId: ent.instanceId,
     expiresAt: Number.isFinite(trialEnd) ? new Date(trialEnd).toISOString() : null,
     daysLeft: 0,
     graceDaysLeft: 0,
     buyUrl: buy,
-    message: "Trial ended — subscribe on the PhoneHome website to activate this Mothership",
+    message:
+      "Trial ended — calls, house phones, and settings keep working. Background ringing on closed iPhones needs a host license.",
     referralCode: null,
   };
-}
-
-export function hostLicenseAllowsCalls(status: HostLicenseStatus): boolean {
-  return status.state === "trial" || status.state === "licensed" || status.state === "grace";
-}
-
-/** Paths that must work while locked (setup, license, health, auth). */
-export function isHostLicenseExemptPath(pathname: string): boolean {
-  const p = pathname.split("?")[0] || "";
-  if (p === "/api/health" || p === "/api/bootstrap" || p === "/api/ice") return true;
-  if (p.startsWith("/api/license")) return true;
-  if (p.startsWith("/api/host/network")) return true;
-  if (p === "/api/login" || p === "/api/logout" || p === "/api/setup" || p === "/api/me") return true;
-  if (p.startsWith("/api/auth/")) return true;
-  if (p.startsWith("/api/setup")) return true;
-  // Migrate / peer setup while locked so hosts can leave & re-activate elsewhere.
-  if (p.includes("/migrate/")) return true;
-  if (p.startsWith("/api/peers")) return true;
-  // Static / non-API
-  if (!p.startsWith("/api/")) return true;
-  return false;
 }
 
 export function issueAnnualLicensePayload(opts: {

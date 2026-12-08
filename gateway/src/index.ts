@@ -3,14 +3,15 @@ import { pathToFileURL } from "node:url";
 import {
   apnsConfigured,
   normalizeDeviceToken,
+  selfHostedPayload,
   sendGatewayPush,
   type GatewayPushKind,
   type GatewayPushRequest,
   type GatewayPushResult,
 } from "./apns.js";
-import { parseInstanceSecrets, verifyInstanceToken } from "./auth.js";
+import { parseInstanceSecrets, verifyInstanceToken, verifyPushToken } from "./auth.js";
 
-type AuthedRequest = Request & { instanceId?: string };
+type AuthedRequest = Request & { instanceId?: string; selfHosted?: boolean };
 type Sender = (kind: GatewayPushKind, request: GatewayPushRequest) => Promise<GatewayPushResult>;
 
 const RATE_WINDOW_MS = 60_000;
@@ -36,14 +37,24 @@ function instanceAuth(req: AuthedRequest, res: Response, next: NextFunction): vo
     return;
   }
   try {
-    const secrets = parseInstanceSecrets();
-    const claims = verifyInstanceToken(token, (id) => secrets.get(id));
-    if (!takeRate(claims.sub)) {
+    // Managed instances: HS256 JWT (3 parts) with a per-instance secret.
+    // Self-hosted instances: control-issued Ed25519 push token (2 parts).
+    let instanceId: string;
+    let selfHosted = false;
+    if (token.split(".").length === 3) {
+      const secrets = parseInstanceSecrets();
+      instanceId = verifyInstanceToken(token, (id) => secrets.get(id)).sub;
+    } else {
+      instanceId = verifyPushToken(token).iid;
+      selfHosted = true;
+    }
+    if (!takeRate(instanceId)) {
       res.setHeader("Retry-After", "60");
       res.status(429).json({ ok: false, reason: "rate-limit" });
       return;
     }
-    req.instanceId = claims.sub;
+    req.instanceId = instanceId;
+    req.selfHosted = selfHosted;
     next();
   } catch {
     res.status(401).json({ ok: false, reason: "invalid-instance-token" });
@@ -80,6 +91,7 @@ export function createGatewayApp(sender: Sender = sendGatewayPush) {
   const route = (kind: GatewayPushKind) => async (req: AuthedRequest, res: Response) => {
     try {
       const request = pushRequest(req.body);
+      if (req.selfHosted) request.payload = selfHostedPayload(request.payload);
       const result = await sender(kind, request);
       console.log(
         `[push-gateway] instance=${req.instanceId} kind=${kind} callId=${request.payload.callId} ` +

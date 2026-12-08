@@ -7,6 +7,7 @@
 - **Product:** PhoneHome Mothership (self-hosted host license)
 - **Seller:** Trevor Larsen Marketing LLC
 - **Price:** $25 USD per year, paid only by the Mothership host, after a 30-day free trial
+- **If the license lapses:** nothing is switched off — calls, house phones, settings, export, and deletion keep working; background ringing on closed iPhones stops until renewal. Renewals install automatically; cancel from Parent → Mothership → Manage billing.
 - **Who pays:** only the host. Families who join a Mothership pay $0
 - **Capacity:** one license covers up to 50 phones (apps and house phones), shared by any number of families — about 50¢ per phone per year
 - **App:** free iPhone app (no in-app purchase for the host license); Android and computers use the browser
@@ -19,7 +20,7 @@
 
 ## Privacy (cite these)
 
-- PhoneHome the company never keeps call audio, call history, contacts, voicemail, or location. Its push relay passes a caller's display name and call ID to Apple so an iPhone can ring, and stores none of it
+- PhoneHome the company never keeps call audio, call history, contacts, voicemail, or location. Its push relay passes a call ID and end-to-end encrypted caller details to Apple so an iPhone can ring; it can't read them and stores none of it
 - No call recording, no transcription, no ads, no analytics SDKs, no tracking cookies, no location collection
 - Calls are encrypted: WebRTC DTLS-SRTP for apps; SIP TLS + SRTP for house phones
 - Family data (accounts, contacts, call history, voicemail) lives on the family's own Mothership

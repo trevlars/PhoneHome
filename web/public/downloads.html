@@ -134,7 +134,7 @@
       "name": "Does the Mothership phone home to PhoneHome?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Only for two things: it checks your signed license on your own machine (no account lookup), and it uses our push relay so iPhones can ring. Calls, contacts, and call history never leave it."
+        "text": "Only for the push relay and your license. The license is checked on your own machine. To ring closed iPhones, it gets a short-lived relay token from our control server and sends pushes through our relay with caller details end-to-end encrypted. Near renewal time it fetches your renewed license. Calls, contacts, and call history never leave it."
       }
     },
     {
@@ -258,8 +258,7 @@
           </li>
           <li>
             <strong>Paste it in</strong>
-            Stripe emails a signed license. Paste it under Parent → Mothership (or the Home Assistant
-            add-on options).
+            The checkout success page shows your signed license. Paste it under Parent → Mothership (or the Home Assistant add-on options) once; renewals install themselves.
           </li>
           <li>
             <strong>Keep updating</strong>
@@ -272,8 +271,8 @@
       <div class="pcard us">
         <h3>Your calls never leave it. Only two things reach PhoneHome:</h3>
         <ul>
-          <li><span class="mark yes" aria-hidden="true"></span><span><b>License check:</b> done on your own machine with a signed license — no account lookup</span></li>
-          <li><span class="mark yes" aria-hidden="true"></span><span><b>iPhone ringing:</b> a call ID and caller name pass through our push relay to Apple, and aren’t stored</span></li>
+          <li><span class="mark yes" aria-hidden="true"></span><span><b>License:</b> checked on your own machine; near renewal time the Mothership fetches its renewed license (instance ID and current license only)</span></li>
+          <li><span class="mark yes" aria-hidden="true"></span><span><b>iPhone ringing:</b> a call ID and encrypted caller details pass through our push relay to Apple — the relay can’t read who called, and nothing is stored</span></li>
           <li><span class="mark yes" aria-hidden="true"></span><span><b>Everything else:</b> calls, contacts, call history, and voicemail stay on your Mothership</span></li>
         </ul>
         <p class="fine" style="margin: 0.5rem 0 0">
@@ -298,7 +297,7 @@
         </details>
         <details>
           <summary>Does the Mothership phone home to PhoneHome?</summary>
-          <p>Only for two things: it checks your signed license on your own machine (no account lookup), and it uses our push relay so iPhones can ring. Calls, contacts, and call history never leave it.</p>
+          <p>Only for the push relay and your license. The license is checked on your own machine. To ring closed iPhones, it gets a short-lived relay token from our control server and sends pushes through our relay with caller details end-to-end encrypted. Near renewal time it fetches your renewed license. Calls, contacts, and call history never leave it.</p>
         </details>
         <details>
           <summary>How do I know what I’m installing?</summary>

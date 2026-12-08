@@ -6,6 +6,7 @@
  */
 import type Database from "better-sqlite3";
 import { nanoid } from "nanoid";
+import { parsePushKey, type PushKey } from "./pushCrypto.js";
 
 export type PushDevice = {
   id: string;
@@ -31,6 +32,46 @@ export function ensurePushDevicesTable(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_push_devices_line ON push_devices(line_id);
   `);
+  ensurePushKeysTable(db);
+}
+
+/**
+ * Per-device push payload keys (see pushCrypto.ts). Keyed by the stored token
+ * string, so every line a device is registered for shares the device's key.
+ */
+export function ensurePushKeysTable(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS push_keys (
+      token TEXT PRIMARY KEY,
+      kid TEXT NOT NULL,
+      key_b64 TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+}
+
+export function upsertPushKey(db: Database.Database, token: string, key: PushKey): void {
+  if (!token) return;
+  db.prepare(
+    `INSERT INTO push_keys (token, kid, key_b64, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(token) DO UPDATE SET kid = excluded.kid, key_b64 = excluded.key_b64, updated_at = excluded.updated_at`
+  ).run(token, key.kid, key.key.toString("base64"), new Date().toISOString());
+}
+
+export function pushKeyForToken(db: Database.Database, token: string): PushKey | null {
+  const row = db
+    .prepare(`SELECT kid, key_b64 FROM push_keys WHERE token = ?`)
+    .get(token) as { kid: string; key_b64: string } | undefined;
+  if (!row) return null;
+  return parsePushKey(row.key_b64);
+}
+
+/** Drop keys whose token no longer belongs to any registered device. */
+export function prunePushKeys(db: Database.Database): number {
+  return db
+    .prepare(`DELETE FROM push_keys WHERE token NOT IN (SELECT voip_token FROM push_devices)`)
+    .run().changes;
 }
 
 function normalizeToken(raw: string): string {

@@ -39,7 +39,7 @@ SPEC CHECKSUMS:
   CapacitorApp: f01a913211780e0718dae9750442c3e23f96e106
   CapacitorCordova: e61ee8c40101b8cd011d0224261606a290c082cf
   CapacitorPreferences: 69d9991307507aeab8ef8019c10b9babfda0e9ca
-  PhonehomeCallkit: f11a42a44c676978cdde0629bf0f4a47bf1e5f62
+  PhonehomeCallkit: a865f1b8f79e57abb110e3d54ec861d9712dc40a
   WebRTC-lib: 5fe10272d8968e849aa7c5fc2acda5ed06466514
 
 PODFILE CHECKSUM: d6b2d2719b33356baa1a9a2242ff01923b1df951

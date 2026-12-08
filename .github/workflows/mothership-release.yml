@@ -74,6 +74,9 @@ jobs:
         shell: bash
         env:
           MOTHERSHIP_PLATFORM: ${{ matrix.platform }}
+          # Baked into server/dist/service-urls.json (push relay + license renewals).
+          PHONEHOME_CONTROL_URL: ${{ vars.PHONEHOME_CONTROL_URL }}
+          PUSH_GATEWAY_URL: ${{ vars.PUSH_GATEWAY_URL }}
         run: |
           chmod +x deploy/build-mothership-bundle.sh
           ./deploy/build-mothership-bundle.sh

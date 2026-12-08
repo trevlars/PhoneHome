@@ -21,6 +21,7 @@ import {
   hostLicenseAnnualPriceId,
   hostLicensePrivateKey,
   isHostLicensePrice,
+  isMothershipInstanceId,
   issueAnnualLicensePayload,
   referralCreditCents,
   signHostLicense,
@@ -95,7 +96,7 @@ export async function createHostLicenseCheckout(
   if (!priceId) throw new Error("STRIPE_PRICE_HOST_ANNUAL is not configured");
   if (!hostLicensePrivateKey()) throw new Error("HOST_LICENSE_PRIVATE_KEY is not configured");
   const instanceId = opts.instanceId.trim();
-  if (!/^phinst_[a-f0-9]{16,}$/i.test(instanceId) && instanceId !== "*") {
+  if (!isMothershipInstanceId(instanceId)) {
     throw new Error("Valid mothership instance id required (phinst_…)");
   }
   const successUrl = String(
@@ -131,13 +132,14 @@ export async function createHostLicenseCheckout(
     tax_id_collection: { enabled: true },
     custom_text: {
       submit: {
+        // Auto-renewal disclosure next to the pay button (CA/NY automatic renewal laws).
         message: promoCode
-          ? `Sold by ${SELLER}. First year $20 with ${promoCode} ($5 off) — then $25/year.`
-          : `Sold by ${SELLER}. Flat $25/year — you are purchasing an annual PhoneHome Mothership host license.`,
+          ? `Sold by ${SELLER}. First year $20 with ${promoCode} ($5 off), then renews automatically at $25/year until you cancel. Cancel anytime: on your Mothership open Parent → Mothership → Manage billing.`
+          : `Sold by ${SELLER}. Renews automatically at $25/year until you cancel. Cancel anytime: on your Mothership open Parent → Mothership → Manage billing. If you stop paying, calls keep working; background ringing on closed iPhones stops.`,
       },
       after_submit: {
         message:
-          `Receipt and license key are issued by ${SELLER} for PhoneHome. Paste the key on your Mothership to activate.`,
+          `Receipt and license key are issued by ${SELLER} for PhoneHome. Paste the key on your Mothership once; renewals install themselves.`,
       },
     },
     metadata: {

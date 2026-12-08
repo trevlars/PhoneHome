@@ -8,7 +8,11 @@ COPY gateway/package.json gateway/
 COPY control/package.json control/
 RUN npm install
 COPY . .
-RUN npm run build -w web
+ARG PHONEHOME_CONTROL_URL=
+ARG PUSH_GATEWAY_URL=
+# `npm run start -w server` runs dist/index.js, so compile the server too.
+RUN npm run build -w web \
+  && PHONEHOME_CONTROL_URL="$PHONEHOME_CONTROL_URL" PUSH_GATEWAY_URL="$PUSH_GATEWAY_URL" npm run build -w server
 ENV PORT=8787 DATA_DIR=/app/data
 EXPOSE 8787
 CMD ["npm", "run", "start", "-w", "server"]
