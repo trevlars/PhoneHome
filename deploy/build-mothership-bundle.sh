@@ -81,43 +81,26 @@ cd "$ROOT"
 # Host license control plane and APNs gateway are separate deployables; compiling
 # them here pulls native deps (and breaks Windows runners that lack a matching VS).
 npm ci --workspace=server --workspace=web --include-workspace-root
-npm run build -w web
+# Compile from scratch: tsc never deletes output, so an old server/dist keeps
+# files the current sources no longer produce (compiled tests, removed modules).
+rm -rf "$ROOT/server/dist"
 npm run build -w server
 (cd bridged && npm ci --omit=dev)
 
 echo "==> Copy app tree"
-COPY_EXCLUDES=(
-  --exclude .git
-  --exclude node_modules
-  --exclude mobile
-  --exclude hardware
-  --exclude hub-os
-  --exclude lab
-  --exclude data
-  # Only repo-root packaging output — never exclude server/dist (hub needs it).
-  --exclude /dist
-  --exclude coverage
-  --exclude control
-  --exclude gateway
-  --exclude macos
-  --exclude '**/.DS_Store'
-)
-if command -v rsync >/dev/null 2>&1; then
-  rsync -a "${COPY_EXCLUDES[@]}" "$ROOT/" "$BUNDLE/"
-else
-  (cd "$ROOT" && tar --exclude='./dist' --exclude='./node_modules' --exclude='./.git' \
-    --exclude='./mobile' --exclude='./control' --exclude='./gateway' --exclude='./macos' \
-    -c .) | (cd "$BUNDLE" && tar -x)
-fi
-# Belt-and-suspenders: compiled hub + static web must be present for supervisor.
-mkdir -p "$BUNDLE/server/dist" "$BUNDLE/web/public"
-if command -v rsync >/dev/null 2>&1; then
-  rsync -a "$ROOT/server/dist/" "$BUNDLE/server/dist/"
-  rsync -a "$ROOT/web/public/" "$BUNDLE/web/public/"
-else
-  cp -R "$ROOT/server/dist/." "$BUNDLE/server/dist/"
-  cp -R "$ROOT/web/public/." "$BUNDLE/web/public/"
-fi
+# Only files git tracks (deploy/deploy-tarball.sh), never untracked or
+# gitignored ones such as local credentials (deploy/storefront.local.env),
+# logs, or agent and editor files. A bundle built from a working checkout used
+# to carry all of those. The trees excluded here are not part of the hub.
+bash "$ROOT/deploy/deploy-tarball.sh" "$ROOT" \
+  --exclude mobile --exclude hardware --exclude hub-os --exclude lab \
+  --exclude coverage --exclude control --exclude gateway \
+  | tar -x -f - -C "$BUNDLE"
+# web/public is built inside the bundle from the tracked web/src, so strays in
+# this checkout's web/src or web/public stay out.
+(cd "$BUNDLE/web" && node build.mjs)
+mkdir -p "$BUNDLE/server/dist"
+cp -R "$ROOT/server/dist/." "$BUNDLE/server/dist/"
 if [[ ! -f "$BUNDLE/server/dist/index.js" ]]; then
   echo "error: server/dist/index.js missing after build — aborting bundle" >&2
   exit 1
