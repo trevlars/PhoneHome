@@ -29,10 +29,13 @@ case "$2" in
     [ -f "$FAKE_CHANNELS" ] && cat "$FAKE_CHANNELS"
     [ "\${FAKE_CALL_ENDS:-0}" = 1 ] && rm -f "$FAKE_CHANNELS"
     exit 0 ;;
-  "module reload res_pjsip.so")
-    [ "\${FAKE_RELOAD_FAIL:-0}" = 1 ] && { echo "Unable to connect to remote asterisk" >&2; exit 1; }
-    echo "Module 'res_pjsip.so' reloaded successfully."
+  "core show uptime seconds")
+    if [ -f "$FAKE_CHANNELS.restarted" ]; then echo "System uptime: 1"; else echo "System uptime: 5000"; fi
     exit 0 ;;
+  "core restart now")
+    # The CLI connection dies with the old process, so this fails even when it works.
+    [ "\${FAKE_RESTART_FAIL:-0}" = 1 ] || : > "$FAKE_CHANNELS.restarted"
+    exit 1 ;;
 esac
 exit 0
 `,
@@ -70,6 +73,7 @@ function setup(t) {
   const channels = join(root, "channels.txt");
   const run = (env = {}) => {
     writeFileSync(log, "");
+    rmSync(`${channels}.restarted`, { force: true });
     const r = spawnSync("bash", [SCRIPT], {
       encoding: "utf8",
       env: {
@@ -81,6 +85,7 @@ function setup(t) {
         ALLOW_NON_LE: "1",
         SIP_CERT_SYNC_IDLE_WAIT: "0",
         SIP_CERT_SYNC_POLL: "1",
+        SIP_CERT_SYNC_RESTART_WAIT: "2",
         FAKE_LOG: log,
         FAKE_CHANNELS: channels,
         ...env,
@@ -95,30 +100,31 @@ function setup(t) {
 }
 
 // Count the fake asterisk's own log lines; `pct exec` logs each call once more.
-const reloads = (calls) => (calls.match(/^asterisk -rx module reload res_pjsip\.so$/gm) || []).length;
+const restarts = (calls) => (calls.match(/^asterisk -rx core restart now$/gm) || []).length;
 const polls = (calls) => (calls.match(/^asterisk -rx core show channels concise$/gm) || []).length;
 const pushes = (calls) => (calls.match(/^pct push /gm) || []).length;
 
-test("first sync pushes crt, key and pem, then reloads res_pjsip once", (t) => {
+test("first sync pushes crt, key and pem, then restarts Asterisk once and never reloads", (t) => {
   const s = setup(t);
   const r = s.run();
   assert.equal(r.status, 0, r.out);
   assert.equal(pushes(r.calls), 3);
-  assert.equal(reloads(r.calls), 1);
+  assert.equal(restarts(r.calls), 1);
   assert.equal(s.live("crt"), s.source("crt"));
   assert.equal(s.live("key"), s.source("key"));
   assert.equal(s.live("pem"), s.source("crt") + s.source("key"));
-  assert.doesNotMatch(r.calls, /fwconsole/);
+  assert.match(r.out, /Asterisk restarted/);
+  assert.doesNotMatch(r.calls, /fwconsole|reload/);
 });
 
-test("an unchanged cert is neither pushed nor reloaded, and the lines are not even polled", (t) => {
+test("an unchanged cert is neither pushed nor loaded, and the lines are not even polled", (t) => {
   const s = setup(t);
   assert.equal(s.run().status, 0);
   const r = s.run();
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /unchanged/);
   assert.equal(pushes(r.calls), 0);
-  assert.equal(reloads(r.calls), 0);
+  assert.equal(restarts(r.calls), 0);
   assert.equal(polls(r.calls), 0);
 });
 
@@ -132,13 +138,13 @@ test("a renewed cert during a call changes nothing and defers with 75", (t) => {
   assert.equal(r.status, 75, r.out);
   assert.match(r.out, /1 SIP call leg\(s\) still up/);
   assert.equal(pushes(r.calls), 0);
-  assert.equal(reloads(r.calls), 0);
+  assert.equal(restarts(r.calls), 0);
   assert.equal(s.live("crt"), before);
   // The next run, once the line is idle, installs it.
   rmSync(join(dirname(s.caddy), "channels.txt"));
   const next = s.run();
   assert.equal(next.status, 0, next.out);
-  assert.equal(reloads(next.calls), 1);
+  assert.equal(restarts(next.calls), 1);
   assert.equal(s.live("crt"), s.source("crt"));
 });
 
@@ -148,7 +154,7 @@ test("it waits for a call to end within SIP_CERT_SYNC_IDLE_WAIT, then installs",
   const r = s.run({ SIP_CERT_SYNC_IDLE_WAIT: "5", FAKE_CALL_ENDS: "1" });
   assert.equal(r.status, 0, r.out);
   assert.equal(polls(r.calls), 2);
-  assert.equal(reloads(r.calls), 1);
+  assert.equal(restarts(r.calls), 1);
   assert.equal(s.live("crt"), s.source("crt"));
 });
 
@@ -161,12 +167,12 @@ test("Asterisk not answering defers with 75 and pushes nothing", (t) => {
   assert.doesNotMatch(r.calls, /fwconsole/);
 });
 
-test("a failed reload exits 1 and never falls back to fwconsole reload", (t) => {
+test("a restart that does not happen exits 1 and never falls back to a reload", (t) => {
   const s = setup(t);
-  const r = s.run({ FAKE_RELOAD_FAIL: "1" });
+  const r = s.run({ FAKE_RESTART_FAIL: "1" });
   assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /Not running fwconsole reload/);
-  assert.doesNotMatch(r.calls, /fwconsole/);
+  assert.match(r.out, /did not restart within 2s/);
+  assert.doesNotMatch(r.calls, /fwconsole|reload/);
 });
 
 test("SIP_HOST falls back to SIP_PUBLIC_HOST from the syncd env", (t) => {
@@ -192,5 +198,5 @@ test("SIP_CERT_SYNC_FORCE re-pushes an unchanged cert, still only when idle", (t
   rmSync(join(dirname(s.caddy), "channels.txt"));
   const r = s.run({ SIP_CERT_SYNC_FORCE: "1" });
   assert.equal(r.status, 0, r.out);
-  assert.equal(reloads(r.calls), 1);
+  assert.equal(restarts(r.calls), 1);
 });

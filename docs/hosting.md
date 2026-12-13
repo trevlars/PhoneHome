@@ -86,7 +86,7 @@ systemctl start phonehome-sip-cert-sync.service   # first sync; output in journa
 
 The unit reads `SIP_PUBLIC_HOST` and `FREEPBX_CT` from `/etc/phonehome/freepbx-syncd.env`, which `deploy/proxmox-rsync.sh` writes, so run a deploy first. By hand: `SIP_HOST=<host> FREEPBX_CT=<id> /usr/local/sbin/sync-phonehome-sip-cert.sh`.
 
-The daily run pushes and reloads `res_pjsip` only when Caddy's cert or key differs from FreePBX's copy, and only while no call is up. The TLS transport has `allow_reload=yes`, so that reload rebuilds it and can drop every line's registration. A busy line or an unreachable Asterisk defers the update to the next day: exit 75, nothing changed. The script never falls back to `fwconsole reload`. `SIP_CERT_SYNC_FORCE=1` re-pushes an unchanged cert, still only when idle.
+The daily run pushes the cert and restarts Asterisk only when Caddy's cert or key differs from FreePBX's copy, and only while no call is up. Phones register again within about a minute. It restarts instead of reloading `res_pjsip` because a reload rebuilds the TLS listener under the connected phones and corrupts pjproject's memory: Asterisk then crashed with `unhandled exception PJLIB/No memory` seconds to hours later, 9 times from Nov 10 to Dec 4, 2026. A busy line or an unreachable Asterisk defers the update to the next day: exit 75, nothing changed. `SIP_CERT_SYNC_FORCE=1` re-pushes an unchanged cert, still only when idle. `deploy/proxmox-rsync.sh` keeps the installed script current.
 
 Verify LE on FreePBX: `pct exec 121 -- openssl x509 -in /etc/asterisk/keys/phonehome-sip.crt -noout -issuer -ext subjectAltName` should show Let’s Encrypt + `DNS:mothership.example`.
 

@@ -173,6 +173,7 @@ EOS
 phonehome-set-sip-secret.py|pve|/usr/local/sbin/phonehome-set-sip-secret|755
 phonehome-freepbx-syncd.py|pve|/usr/local/sbin/phonehome-freepbx-syncd|755
 phonehome-freepbx-syncd.service|pve|/etc/systemd/system/phonehome-freepbx-syncd.service|644
+sync-phonehome-sip-cert.sh|pve|/usr/local/sbin/sync-phonehome-sip-cert.sh|755
 phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
 HELPERS
   FREEPBX_HELPERS="${FREEPBX_HELPERS%$'\n'}"

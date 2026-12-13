@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Copy Caddy's Let's Encrypt cert for the public SIP hostname onto FreePBX's
-# Asterisk TLS files, then reload res_pjsip so the TLS transport serves it.
+# Asterisk TLS files, then restart Asterisk so it serves the new one.
 #
 # Runs on the Proxmox host (root) from phonehome-sip-cert-sync.timer, daily.
-# It pushes and reloads only when Caddy's cert or key differs from FreePBX's
-# copy, and only once no call is up. The TLS transport has allow_reload=yes, so
-# a reload rebuilds it and can drop every house line's registration; this used
-# to run every day, change or not. If a call is still up after
+# It pushes and restarts only when Caddy's cert or key differs from FreePBX's
+# copy, and only once no call is up. If a call is still up after
 # SIP_CERT_SYNC_IDLE_WAIT seconds, or Asterisk does not answer, it changes
-# nothing and exits 75, and the next run tries again. It never falls back to
-# `fwconsole reload`, which crashed Asterisk during the Oct 4 deploys.
+# nothing and exits 75, and the next run tries again.
+#
+# Why a restart and not `module reload res_pjsip.so`: reloading rebuilds the TLS
+# listener while phones are connected to it, and that corrupts pjproject's memory
+# pools. Asterisk then dies with "unhandled exception PJLIB/No memory" seconds
+# to hours later, which can be in the middle of a call. 8 of the 9 crashes from
+# Nov 10 to Dec 4, 2026 came the same morning as such a reload. A restart on idle
+# lines takes a few seconds, and phones register again within about a minute.
+# Do not add a reload back here, and never `fwconsole reload`.
 #
 # SIP_HOST defaults to SIP_PUBLIC_HOST. The unit reads both it and FREEPBX_CT
 # from /etc/phonehome/freepbx-syncd.env, which deploy/proxmox-rsync.sh writes.
@@ -17,7 +22,7 @@
 # Usage:
 #   ./deploy/sync-phonehome-sip-cert.sh                      (env from the unit)
 #   SIP_HOST=mothership.example FREEPBX_CT=121 ./deploy/sync-phonehome-sip-cert.sh
-#   SIP_CERT_SYNC_FORCE=1   push and reload even if unchanged (still waits for idle lines)
+#   SIP_CERT_SYNC_FORCE=1   push and restart even if unchanged (still waits for idle lines)
 set -euo pipefail
 
 SIP_HOST="${SIP_HOST:-${SIP_PUBLIC_HOST:-}}"
@@ -29,6 +34,7 @@ fi
 FREEPBX_CT="${FREEPBX_CT:-121}"
 IDLE_WAIT="${SIP_CERT_SYNC_IDLE_WAIT:-600}"
 POLL="${SIP_CERT_SYNC_POLL:-15}"
+RESTART_WAIT="${SIP_CERT_SYNC_RESTART_WAIT:-90}"
 CADDY_CERT_DIR="${CADDY_CERT_DIR:-/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/${SIP_HOST}}"
 SRC_CRT="${CADDY_CERT_DIR}/${SIP_HOST}.crt"
 SRC_KEY="${CADDY_CERT_DIR}/${SIP_HOST}.key"
@@ -62,7 +68,7 @@ have="$(ct sh -c 'cat "$1" "$2" 2>/dev/null | sha256sum' sh "$DEST_CRT" "$DEST_K
   exit 1
 }
 if [[ "$have" == "$want" && "${SIP_CERT_SYNC_FORCE:-0}" != "1" ]]; then
-  echo "SIP TLS cert for ${SIP_HOST} is unchanged on CT ${FREEPBX_CT}: no push, no reload."
+  echo "SIP TLS cert for ${SIP_HOST} is unchanged on CT ${FREEPBX_CT}: no push, no restart."
   exit 0
 fi
 
@@ -103,12 +109,27 @@ pct push "$FREEPBX_CT" "$tmp/phonehome-sip.pem" "$DEST_PEM"
 ct chown asterisk:asterisk "$DEST_CRT" "$DEST_KEY" "$DEST_PEM"
 ct chmod 640 "$DEST_CRT" "$DEST_KEY" "$DEST_PEM"
 
-# allow_reload=yes on the TLS transport: this rebuilds it with the new files.
-if ! out="$(ct asterisk -rx 'module reload res_pjsip.so' 2>&1)"; then
-  echo "error: res_pjsip reload failed on CT ${FREEPBX_CT}: ${out}" >&2
-  echo "The new files are in place and load on Asterisk's next start. Not running fwconsole reload." >&2
-  exit 1
-fi
+# Seconds since Asterisk started, or nothing when it does not answer.
+uptime_s() {
+  ct asterisk -rx 'core show uptime seconds' 2>/dev/null | sed -nE 's/^System uptime: ([0-9]+).*/\1/p'
+}
 
-echo "synced LE cert for ${SIP_HOST} → CT ${FREEPBX_CT}:${DEST_CRT} (res_pjsip reloaded)"
+# `core restart now` cuts this CLI connection too, so its exit status says
+# nothing. A smaller uptime is the proof that the new process is answering.
+before="$(uptime_s || true)"
+ct asterisk -rx 'core restart now' >/dev/null 2>&1 || true
+waited=0
+while :; do
+  sleep 1
+  waited=$((waited + 1))
+  now="$(uptime_s || true)"
+  if [[ -n "$now" ]] && (( now < ${before:-0} || now <= waited )); then break; fi
+  if (( waited >= RESTART_WAIT )); then
+    echo "error: Asterisk on CT ${FREEPBX_CT} did not restart within ${RESTART_WAIT}s." >&2
+    echo "The new cert files are in place and load on Asterisk's next start. Not running fwconsole reload." >&2
+    exit 1
+  fi
+done
+
+echo "synced LE cert for ${SIP_HOST} → CT ${FREEPBX_CT}:${DEST_CRT} (Asterisk restarted, back after ${waited}s)"
 { ct openssl x509 -in "$DEST_CRT" -noout -subject -issuer -dates -ext subjectAltName 2>/dev/null || true; } | sed 's/^/  /'
