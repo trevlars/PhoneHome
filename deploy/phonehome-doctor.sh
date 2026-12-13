@@ -71,9 +71,8 @@ ct() { pve "pct exec $1 -- sh -c $(printf '%q' "$2")"; }
 
 # Resolve SIP_HOST after helpers exist (systemd drop-in is authoritative on this lab).
 if [[ -z "$SIP_HOST" ]]; then
-  SIP_HOST="$(ct "$PHONEHOME_CT" "grep -hE '^SIP_PUBLIC_HOST=' /etc/systemd/system/kids-landline.service.d/*.conf /var/lib/kids-landline/phonehome.env 2>/dev/null | head -1 | cut -d= -f2-" || true)"
-  SIP_HOST="${SIP_HOST%\"}"
-  SIP_HOST="${SIP_HOST#\"}"
+  # Drop-ins write Environment=SIP_PUBLIC_HOST=…; phonehome.env writes SIP_PUBLIC_HOST=….
+  SIP_HOST="$(ct "$PHONEHOME_CT" "cat /etc/systemd/system/kids-landline.service.d/*.conf /var/lib/kids-landline/phonehome.env 2>/dev/null | sed -nE 's/^(Environment=)?\"?SIP_PUBLIC_HOST=\"?([^\" ]+).*/\2/p' | head -1" || true)"
 fi
 if [[ -z "$SIP_HOST" ]]; then
   echo "SIP_HOST is required (set in phonehome.env / https-turn.conf or export SIP_HOST=…)" >&2
