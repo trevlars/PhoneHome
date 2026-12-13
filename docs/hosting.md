@@ -182,7 +182,27 @@ Environment=TURN_USERNAME=kidslandline
 Environment=TURN_CREDENTIAL=...   # from /root/.kids-landline-turn-creds on PVE
 ```
 
-Verify: `curl -sS http://192.168.2.106:8787/api/ice` should include a `turn:` entry (not only Google STUN).
+Verify: `/api/ice` includes a `turn:` entry for a signed-in device: `curl -sS -H "X-Session-Id: $SID" http://192.168.2.106:8787/api/ice`. Without a session it returns only public STUN, because TURN credentials let their holder relay traffic through this network.
+
+Use the hostname in `TURN_URLS` (`turn:mothership.example:3478`), not the public IP, so an ISP address change does not strand it.
+
+**Harden `/etc/turnserver.conf` before forwarding its ports.** A TURN user can otherwise reach any address the host can, including your router and other servers. Allow only the bridge, coturn itself and the LAN phones:
+
+```ini
+no-cli
+no-tcp-relay
+no-multicast-peers
+user-quota=12
+# Deny every private range, then allow the bridge (.106) and coturn itself (.31).
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+allowed-peer-ip=192.168.2.106
+allowed-peer-ip=192.168.2.31
+# Optional: the Wi-Fi phones' range, without the router and DNS server addresses.
+allowed-peer-ip=192.168.1.50-192.168.1.250
+```
 
 ### eero port forwards (required for internet callers)
 
@@ -196,7 +216,7 @@ Without those forwards, `/api/ice` can list TURN but phones **outside** Cameron�
 
 ### How to test
 
-1. Confirm `/api/ice` returns TURN.
+1. Confirm `/api/ice` returns TURN for a signed-in device (see above).
 2. Phone A on **cellular**, phone B on a **different home Wi‑Fi** (not Cameron’s LAN).
 3. Both open the HTTPS trycloudflare URL, sign in, approve each other, Call.
 4. If it fails, flash may say the network may need TURN — check eero forwards + `journalctl -u coturn -n 50` on PVE.

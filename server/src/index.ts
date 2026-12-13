@@ -290,6 +290,7 @@ import {
 } from "./pushGatewayClient.js";
 import { fcmConfigured, sendFcmCall, sendFcmVoicemail } from "./fcmPush.js";
 import { refreshManagedEntitlements } from "./managedEntitlements.js";
+import { iceServers } from "./iceServers.js";
 
 /**
  * Remote Download config is only safe if FreePBX already holds this secret.
@@ -330,44 +331,6 @@ const PORT = Number(process.env.PORT || 8787);
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, "kids-landline.db");
 const WEB_DIR = path.join(ROOT, "web", "public");
 
-function buildIceServers(): RTCIceServerLike[] {
-  const servers: RTCIceServerLike[] = [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ];
-  const turnUrls = (process.env.TURN_URLS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  // LAN TURN avoids eero hairpin when both phones are home but host↔host ICE fails
-  // (iOS local-network permission / AP quirks). Safe to advertise alongside public TURN.
-  // Set TURN_LAN_URLS to the LAN address of coturn. There is no default host.
-  // Wrong LAN TURN → ICE stuck in "checking" / silent calls on home Wi‑Fi.
-  const turnLanUrls = (process.env.TURN_LAN_URLS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const allTurn = [...new Set([...turnUrls, ...turnLanUrls])];
-  // TCP fallback when UDP TURN is blocked (cellular / strict Wi‑Fi).
-  const withTransport: string[] = [];
-  for (const u of allTurn) {
-    withTransport.push(u);
-    if (u.startsWith("turn:") && !u.includes("?transport=")) {
-      withTransport.push(`${u}?transport=tcp`);
-    }
-  }
-  const uniqTurn = [...new Set(withTransport)];
-  if (uniqTurn.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
-    servers.push({
-      urls: uniqTurn,
-      username: process.env.TURN_USERNAME,
-      credential: process.env.TURN_CREDENTIAL,
-    });
-  }
-  return servers;
-}
-
-type RTCIceServerLike = { urls: string | string[]; username?: string; credential?: string };
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = openDb(DB_PATH);
 const boot = bootstrapAdmin(db);
@@ -478,8 +441,9 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.get("/api/ice", (_req, res) => {
-  res.json({ iceServers: buildIceServers() });
+app.get("/api/ice", (req, res) => {
+  const signedIn = Boolean(getSessionUser(db, sessionId(req)));
+  res.json({ iceServers: iceServers(process.env, { signedIn }) });
 });
 
 function isLoopbackRequest(req: express.Request): boolean {
