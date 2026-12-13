@@ -63,9 +63,9 @@ Add eero port forwards → **PVE** `192.168.2.31` (SIP TLS via proxy) / FreePBX 
 
 Do **not** forward UDP 5060 for PhoneHome ATAs. Cleartext SIP is not a supported production path (`docs/privacy-security.md`).
 
-Confirm FreePBX live range with `rtp show settings` — **Port end must be 10200**. Deploy (`proxmox-rsync.sh`) and `phonehome-set-sip-secret` pin `rtp_additional.conf` **after** every `fwconsole reload` (FreePBX regenerates `rtpend=20000`; Asterisk reads that file before `rtp_custom.conf`, so custom alone never wins). A call that SDP-offers e.g. `m=audio 14842` will ring with **no audio** when eero only forwards 10000–10200.
+Confirm FreePBX live range with `rtp show settings` — **Port end must be 10200**. Asterisk reads `rtp_additional.conf` before `rtp_custom.conf`, so custom alone never wins, and FreePBX rewrites `rtp_additional.conf` on every `fwconsole reload` from its own saved settings (default 10000–20000). `phonehome-set-sip-secret` saves 10000–10200 there, on every line sync and every deploy, so any reload keeps it. To check and repair by hand, run `phonehome-set-sip-secret --rtp-range` on FreePBX; the doctor reports a mismatch. FreePBX only reads `kvstore_Sipsettings` rows with `id='noid'`: hand-added rows with a NULL id look right and do nothing, and a hand-run reload on Nov 9, 2026 left remote phones silent for five weeks before anyone noticed. A call that SDP-offers e.g. `m=audio 14842` will ring with **no audio** when eero only forwards 10000–10200.
 
-If the eero app says the external port is already in use when widening the range, **edit is blocked by the existing rule** — keep **UDP 10000–10200 → 192.168.2.105** and rely on the post-reload pin. To widen instead: delete the old RTP forward, then create **UDP 10000–20000 → 192.168.2.105** (optional).
+If the eero app says the external port is already in use when widening the range, **edit is blocked by the existing rule** — keep **UDP 10000–10200 → 192.168.2.105**. A wider forward is not needed: Asterisk stays inside this range.
 
 TLS transport `local_net` must stay narrow (`192.168.1.0/24` for the lab ATA LAN). A wide `10.0.0.0/8` makes remote ATAs (Contact rewritten to the PVE SIP proxy) look local, so Asterisk puts private RTP in SDP — **ring, no audio**. Remote endpoints also get `media_address=<public IP>` via `phonehome-set-sip-secret`.
 

@@ -45,6 +45,8 @@ chmod 640 /etc/asterisk/pjsip.transports_custom.conf
 
 if command -v fwconsole >/dev/null 2>&1; then
   fwconsole reload
+  # FreePBX defaults to RTP 10000-20000; the firewall here opens 10000-10200.
+  /usr/local/sbin/phonehome-set-sip-secret --rtp-range
 else
   asterisk -rx "core reload"
 fi

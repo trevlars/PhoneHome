@@ -282,7 +282,7 @@ journalctl --user -u phonehome -f
 | --- | --- |
 | Mic blocked | Must use **HTTPS** `PUBLIC_BASE_URL`, not `http://LAN:8787` |
 | Ring, no audio (softphone) | TURN ports + `TURN_*` in `phonehome.env` |
-| Ring, no audio (ATA) | RTP forwards 10000–10200; `rtp show settings` on FreePBX |
+| Ring, no audio (ATA) | Router forwards UDP 10000–10200 to FreePBX; `phonehome-set-sip-secret --rtp-range` on FreePBX checks and repairs Asterisk's side |
 | ATA “Working” but dead | Run `phonehome-doctor.sh`; SIP secret drift |
 
 ---

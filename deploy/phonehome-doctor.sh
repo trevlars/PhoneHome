@@ -11,6 +11,7 @@
 #   4. tls     — does the SIP TLS proxy still present a valid cert
 #   5. secret  — do PhoneHome and FreePBX agree (SHA-256 compared, never printed)
 #   6. media   — remote ATAs have public media_address (else ring / no audio)
+#   7. rtp     — Asterisk's RTP ports match the router forward (else ring / no audio)
 #
 # Usage:
 #   ./deploy/phonehome-doctor.sh
@@ -315,6 +316,32 @@ elif printf '%s' "$sync_env" | grep -qE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_
 else
   fail "freepbx-syncd.env missing SIP_PUBLIC_HOST — new remote ATAs cannot resolve a public media_address"
   printf '%s\n' "$sync_env" | detail
+fi
+
+# ------------------------------------------------------------- RTP ports ----
+section "RTP ports (ring ≠ audio)"
+
+# Asterisk picks a random port from its own range for every call leg. Outside the
+# router's UDP forward, the remote phone's audio never arrives, and Asterisk never
+# learns where to send ours, so both ends hear nothing.
+RTP_RANGE="${RTP_RANGE:-10000-10200}"
+rtp_live="$(ct "$FREEPBX_CT" "asterisk -rx 'rtp show settings'" 2>&1 |
+  awk '/Port start:/ {s = $3} /Port end:/ {e = $3} END {if (s && e) print s "-" e}')"
+if [[ "$rtp_live" == "$RTP_RANGE" ]]; then
+  pass "Asterisk uses UDP ${rtp_live}, the range the router must forward"
+elif [[ -z "$rtp_live" ]]; then
+  fail "could not read Asterisk's RTP port range"
+else
+  fail "Asterisk uses UDP ${rtp_live} but the router forwards ${RTP_RANGE}: remote phones ring with no audio"
+  echo "     fix:  ${PVE_SSH:+ssh $PVE_SSH }pct exec ${FREEPBX_CT} -- /usr/local/sbin/phonehome-set-sip-secret --rtp-range"
+fi
+
+# What the next fwconsole reload will write. FreePBX only reads rows with id='noid'.
+rtp_saved="$(ct "$FREEPBX_CT" "mysql -N asterisk -e \"SELECT s.val FROM kvstore_Sipsettings s WHERE s.key='rtpend' AND s.id='noid'\"" 2>/dev/null)"
+if [[ "$rtp_saved" == "${RTP_RANGE#*-}" ]]; then
+  pass "FreePBX has the same range saved, so a reload keeps it"
+else
+  fail "FreePBX has rtpend=${rtp_saved:-(unset, so its default 20000)} saved: the next FreePBX reload breaks remote audio"
 fi
 
 # --------------------------------------------------------------- summary ----

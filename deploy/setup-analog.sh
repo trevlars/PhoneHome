@@ -71,8 +71,8 @@ fi
 step "4. FreePBX dialplan overlays"
 echo "  Copy from $ROOT/bridged/freepbx/ to FreePBX /etc/asterisk/:"
 echo "    extensions_custom.conf  pjsip.*_custom*.conf  rtp_custom.conf  flite.conf"
-echo "  Then: fwconsole reload"
-echo "  See docs/ht801-lab.md for RTP pin (10000–10200) after reload."
+echo "  Then: fwconsole reload && phonehome-set-sip-secret --rtp-range"
+echo "  The second command keeps RTP on UDP 10000–10200, the range your router forwards."
 
 step "5. Public SIP + HTTPS"
 echo "  PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-unset}"
