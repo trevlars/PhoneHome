@@ -44,6 +44,7 @@ import {
   EXTERNAL_MEDIA_TRANSPORT,
 } from "./analogMedia.mjs";
 import { originateFxsPeerWaitPickup } from "./fxsOriginate.mjs";
+import { watchAriLink } from "./ariLink.mjs";
 import { sweepOrphanedExternalMedia } from "./orphanSweep.mjs";
 import {
   handsetPromptEnabled,
@@ -141,6 +142,8 @@ const treeHouseListenSessions = new Map();
 let nextMediaPort = EXT_MEDIA_PORT_BASE;
 /** @type {import("ari-client").Client | null} */
 let ariClient = null;
+/** Event websocket state. ariClient stays set while Asterisk is away; this does not. */
+let ariLink = null;
 /** Short-lived WAV tokens for Asterisk Playback(http://…) during *98 IVR. */
 const mediaTokens = new Map();
 /**
@@ -3233,7 +3236,7 @@ function startHttpServer() {
       res.end(
         JSON.stringify({
           ok: true,
-          ari: Boolean(ariClient),
+          ari: Boolean(ariLink?.connected()),
           claims: inboundClaims.size,
           contact_check: amiConfig ? "ami" : "ari-state",
         })
@@ -3708,6 +3711,8 @@ async function main() {
   });
 
   await sweepOrphanedExternalMedia(client, { extMediaHost: EXT_MEDIA_HOST });
+  // Register before start(), or the first WebSocketConnected is missed.
+  ariLink = watchAriLink(client, { onLost: () => process.exit(1) });
   await client.start(ARI_APP);
   console.log(`[bridged] listening for Stasis(${ARI_APP})`);
 }
