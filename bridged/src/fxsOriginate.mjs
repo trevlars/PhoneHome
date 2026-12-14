@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 /**
  * @param {object} deps
  * @param {import("ari-client").Client} deps.client
- * @param {{ destChannel?: import("ari-client").Channel | null, bindChannel: (ch: import("ari-client").Channel) => void }} deps.session
+ * @param {{ closed?: boolean, destChannel?: import("ari-client").Channel | null, bindChannel: (ch: import("ari-client").Channel) => void }} deps.session
  * @param {string} deps.sipExtension
  * @param {string} deps.callerId
  * @param {string} deps.ariApp
@@ -48,6 +48,12 @@ export async function originateFxsPeerWaitPickup(deps) {
     callerId: callerId || '"PhoneHome" <0000>',
     timeout: ringSec,
   });
+  if (session.closed) {
+    // The caller hung up while Asterisk was creating this call, so close() had no
+    // channel to end and the phone would ring on.
+    await dest.hangup().catch(() => {});
+    throw new Error("caller hung up before the phone rang");
+  }
   session.destChannel = dest;
   session.bindChannel(dest);
   return (await pickup) || dest;

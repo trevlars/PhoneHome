@@ -2699,6 +2699,9 @@ async function handleSoftphoneToAta(client, claim, msg) {
     } catch (e) {
       console.warn(`[bridged] route CID lookup failed:`, e.message || e);
     }
+    // The caller hung up during that lookup. close() is done, so it would never
+    // close a connection opened now.
+    if (session.closed) return;
     const callerId = formatSipCallerId(cidName, cidNumber);
     const handsetPrompt = prepareHandsetCallerPrompt(sipExtension, callerName);
 

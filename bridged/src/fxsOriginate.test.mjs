@@ -7,6 +7,7 @@ import { originateFxsPeerWaitPickup, ringWithRetry } from "./fxsOriginate.mjs";
 function setup({ beforeResponse, fail }) {
   const pending = new Map();
   const bound = [];
+  const hungUp = [];
   const session = { destChannel: null, bindChannel: (ch) => bound.push(ch.id) };
   const requests = [];
   const deps = {
@@ -25,12 +26,12 @@ function setup({ beforeResponse, fail }) {
           beforeResponse?.(pending, req.channelId);
           await new Promise((r) => setTimeout(r, 5));
           if (fail) throw new Error("Allocation failed");
-          return { id: req.channelId };
+          return { id: req.channelId, hangup: async () => void hungUp.push(req.channelId) };
         },
       },
     },
   };
-  return { deps, pending, session, bound, requests };
+  return { deps, pending, session, bound, requests, hungUp };
 }
 
 test("a pickup reported before originate() returns still connects the call", async () => {
@@ -60,6 +61,13 @@ test("a normal pickup seconds later works, and every attempt gets its own channe
     assert.equal((await call).id, id);
   }
   assert.notEqual(s.requests[0].channelId, s.requests[1].channelId);
+});
+
+test("a caller who hangs up while the call is being created does not leave the phone ringing", async () => {
+  const s = setup({ beforeResponse: () => (s.session.closed = true) });
+  await assert.rejects(originateFxsPeerWaitPickup(s.deps), /caller hung up before the phone rang/);
+  assert.deepEqual(s.hungUp, [s.requests[0].channelId]);
+  assert.deepEqual(s.bound, [], "a closed session takes no new channel");
 });
 
 test("a failed originate reports its own error", async () => {
