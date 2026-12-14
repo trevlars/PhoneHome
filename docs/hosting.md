@@ -162,7 +162,7 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 
 | Check | Alerts when |
 | --- | --- |
-| Calls | a finished call had no audio from a house phone |
+| Calls | a finished call had no audio from the house phone, or from the app |
 | RTP ports | Asterisk's range differs from the router's forward |
 | House phones | one that was online is offline for 30 minutes |
 | Hub, bridge, public address | not answering for 10 to 20 minutes |

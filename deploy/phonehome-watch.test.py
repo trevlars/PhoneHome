@@ -15,10 +15,10 @@ SPEC.loader.exec_module(MOD)
 MIN = 60
 
 
-def soft(call: str, label: str, sent: int, heard: int) -> str:
+def soft(call: str, label: str, sent: int, heard: int, app: int = 251) -> str:
     return (
         f"[bridged] RTP summary {label} call={call} sustained=no deltaWebToFxs=250 deltaFxsToWeb=0 "
-        f"webrtcIn=251 sipOut={sent} fxsIn={heard} webrtcOut={heard} webActive=65 fxsActive=0"
+        f"webrtcIn={app} sipOut={sent} fxsIn={heard} webrtcOut={heard} webActive=65 fxsActive=0"
     )
 
 
@@ -34,7 +34,14 @@ class SilentCallsTest(unittest.TestCase):
 
     def test_softphone_call_the_house_phone_never_answered_with_audio(self) -> None:
         log = "\n".join([soft("call_a", "5s", 248, 0), soft("call_a", "pre-hangup", 839, 0)])
-        self.assertEqual(MOD.silent_calls(log), ["call_a"])
+        self.assertEqual(MOD.silent_calls(log), {"call_a": "house phone"})
+
+    def test_call_whose_app_never_connected(self) -> None:
+        # Oct 6: only the spoken caller name (65 packets) reached the handset.
+        log = "\n".join([soft("call_h", "5s", 65, 250, app=0), soft("call_h", "pre-hangup", 65, 342, app=0)])
+        self.assertEqual(MOD.silent_calls(log), {"call_h": "app"})
+        muted_late = "\n".join([soft("call_i", "5s", 250, 250, app=9), soft("call_i", "pre-hangup", 260, 700, app=9)])
+        self.assertEqual(MOD.silent_calls(muted_late), {})
 
     def test_normal_call_and_one_whose_audio_started_late(self) -> None:
         log = "\n".join(
@@ -45,19 +52,19 @@ class SilentCallsTest(unittest.TestCase):
                 soft("call_c", "pre-hangup", 900, 610),
             ]
         )
-        self.assertEqual(MOD.silent_calls(log), [])
+        self.assertEqual(MOD.silent_calls(log), {})
 
     def test_house_to_house_call_with_one_dead_leg(self) -> None:
         log = "\n".join([house("call_d", "5s", 1223, 0), house("call_d", "final", 228, 0)])
-        self.assertEqual(MOD.silent_calls(log), ["call_d"])
+        self.assertEqual(MOD.silent_calls(log), {"call_d": "house phone"})
 
     def test_a_leg_that_hung_up_first_reports_zero_at_the_end_and_is_fine(self) -> None:
         log = "\n".join([house("call_e", "5s", 1078, 311), house("call_e", "final", 0, 8493)])
-        self.assertEqual(MOD.silent_calls(log), [])
+        self.assertEqual(MOD.silent_calls(log), {})
 
     def test_calls_still_up_or_too_short_to_judge(self) -> None:
         log = "\n".join([soft("call_f", "5s", 500, 0), house("call_g", "final", 0, 0, sent=69)])
-        self.assertEqual(MOD.silent_calls(log), [])
+        self.assertEqual(MOD.silent_calls(log), {})
 
 
 class ParsingTest(unittest.TestCase):
