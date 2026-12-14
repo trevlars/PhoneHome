@@ -27,7 +27,7 @@ Paying-customer analog and softphone↔analog calls **must** follow these rules.
 
 ### Softphone → ATA
 
-1. `originateFxsPeerWaitPickup` + `attachExternalMedia(null)` in parallel while FXS rings
+1. `originateFxsPeerWaitPickup` + `attachExternalMedia(null)` in parallel while FXS rings. Both start before the bridge's own ICE gathering, which an unanswered STUN request holds for 5 s.
 2. On pickup: `attachExternalMedia(dest)` joins FXS + ExternalMedia
 3. `answerChannelsAfterBridgeJoin([dest])`
 4. `armExternalMediaMix(session)` — bidirectional RTP immediately, **no Asterisk playback**

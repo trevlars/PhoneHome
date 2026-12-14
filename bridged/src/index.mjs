@@ -2742,6 +2742,20 @@ async function handleSoftphoneToAta(client, claim, msg) {
       } catch {}
     }
     const answer = await pc.createAnswer();
+
+    // Ring FXS before our own ICE gathering: setLocalDescription waits for it, and
+    // an unanswered STUN request holds it for 5 s.
+    const destPromise = originateSipWithRetry(client, session, sipExtension, callerId);
+    // Open UnicastRTP ExternalMedia WHILE the handset rings. Pickup must only
+    // atomically join FXS+ExternalMedia — creating media only after answer left
+    // the HT801 Up with no mix peer, and chan_websocket uplink died at ~25 RTP
+    // packets (call_yQ83rk8e45 / call_FqkVTQWrZ6). Do not bridge or arm sendPcmu
+    // until join (unbridged injection aged the RTP path — call_POrefnnuZq).
+    const mediaPrep = attachExternalMedia(client, session, null);
+    // Either can fail while we gather. Both are awaited, and reported, below.
+    destPromise.catch(() => {});
+    mediaPrep.catch(() => {});
+
     await pc.setLocalDescription(answer);
 
     const sdpStr = String(remoteSdp.sdp || "");
@@ -2762,15 +2776,6 @@ async function handleSoftphoneToAta(client, claim, msg) {
       );
     });
 
-    // Ring FXS immediately — do not wait on ICE gather first (that delayed the
-    // landline ~8s while Grandma heard endless softphone ringback).
-    const destPromise = originateSipWithRetry(client, session, sipExtension, callerId);
-    // Open UnicastRTP ExternalMedia WHILE the handset rings. Pickup must only
-    // atomically join FXS+ExternalMedia — creating media only after answer left
-    // the HT801 Up with no mix peer, and chan_websocket uplink died at ~25 RTP
-    // packets (call_yQ83rk8e45 / call_FqkVTQWrZ6). Do not bridge or arm sendPcmu
-    // until join (unbridged injection aged the RTP path — call_POrefnnuZq).
-    const mediaPrep = attachExternalMedia(client, session, null);
     // Early WebRTC answer so remote ICE/TURN can connect while the handset rings.
     // Full gather in parallel; send answer after a short window so we include
     // relay candidates without blocking FXS ring.
