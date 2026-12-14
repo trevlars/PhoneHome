@@ -38,6 +38,20 @@ test("softphone to ATA preps ExternalMedia while ringing and joins only after FX
   assert.doesNotMatch(handler, /playBridgePhrase|bridge\.play|announceCallerOnHandset/, "no handset prompt before the mix");
 });
 
+test("softphone to ATA rings the handset before gathering our own candidates", () => {
+  const start = source.indexOf("async function handleSoftphoneToAta");
+  const end = source.indexOf("\n/** Match server softphoneCidNumber", start);
+  const handler = source.slice(start, end);
+  const offer = handler.indexOf("await pc.setRemoteDescription(remoteSdp)");
+  const ring = handler.indexOf("const destPromise = originateSipWithRetry(");
+  const gather = handler.indexOf("await pc.setLocalDescription(answer)");
+  assert.ok(offer >= 0 && ring > offer, "a bad offer must not ring the phone");
+  assert.ok(gather > ring, "setLocalDescription can wait 5 s on an unanswered STUN request");
+  const between = handler.slice(ring, gather);
+  assert.match(between, /destPromise\.catch\(/, "a busy phone can fail before anyone awaits it");
+  assert.match(between, /mediaPrep\.catch\(/);
+});
+
 test("analog calls say Calling name before either far end rings", () => {
   const announce = source.indexOf("await announceDialingOnFxs(channel, resolved.toLabel)");
   const ata = source.indexOf("await startAtaToAta(client, session, channel, resolved)");
