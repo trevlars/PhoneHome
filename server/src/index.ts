@@ -32,7 +32,13 @@ import {
   keepSocketOnClaim,
   sameDevice,
 } from "./callDevices.js";
-import { freepbxSyncConfigured, rebootAtaViaFreepbx, syncAtaSipSecretToFreepbx } from "./freepbxSync.js";
+import {
+  freepbxSyncConfigured,
+  rebootAtaViaFreepbx,
+  resolvePublicMediaIp,
+  syncAtaSipSecretToFreepbx,
+} from "./freepbxSync.js";
+import { createPublicIpWatch } from "./publicIpWatch.js";
 import { ataLanPushEnabled, ataSetupModeForDevice } from "./ataSetup.js";
 import {
   analogCircleTalkPeers,
@@ -6695,6 +6701,35 @@ app.post("/api/bridge/treehouse/leave", (req, res) => {
   res.json(result);
 });
 
+/** Push every ATA line to FreePBX. Returns true only when all of them succeeded. */
+async function reconcileAtaLines(reason: string): Promise<boolean> {
+  const atas = listAtaDevices(db);
+  let ok = 0;
+  let fail = 0;
+  for (const ata of atas) {
+    const sync = await syncAtaSipSecretToFreepbx(ata.sip_extension, ata.sip_password, {
+      sipServer: resolveAtaSipServer(ata, db) || "",
+      displayName: ata.display_name,
+      setupMode: ataSetupModeForDevice(db, ata),
+    });
+    if (sync.ok && !sync.skipped) ok += 1;
+    else if (!sync.ok) {
+      fail += 1;
+      console.warn(`[freepbx-sync] ${reason} fail ext=${ata.sip_extension} err=${sync.error}`);
+    }
+  }
+  if (ok || fail) {
+    console.log(`[freepbx-sync] ${reason}: ${ok} ok, ${fail} failed (${atas.length} ATA(s))`);
+  }
+  return fail === 0;
+}
+
+const publicIpWatch = createPublicIpWatch({
+  current: () => resolvePublicMediaIp(),
+  callsUp: () => Boolean(db.prepare(`SELECT 1 FROM call_logs WHERE ended_at IS NULL LIMIT 1`).get()),
+  resync: reconcileAtaLines,
+});
+
 server.listen(PORT, () => {
   console.log("");
   console.log(`PhoneHome → http://127.0.0.1:${PORT}`);
@@ -6724,28 +6759,14 @@ server.listen(PORT, () => {
   );
 
   // Automagic: push media_address / lan|remote mode for every ATA on boot so
-  // cousins never stay on a silent ring/no-audio FreePBX endpoint after a deploy.
+  // cousins never stay on a silent ring/no-audio FreePBX endpoint after a deploy,
+  // and again whenever the public address changes.
   if (freepbxSyncConfigured()) {
-    void (async () => {
-      const atas = listAtaDevices(db);
-      if (!atas.length) return;
-      let ok = 0;
-      let fail = 0;
-      for (const ata of atas) {
-        const sync = await syncAtaSipSecretToFreepbx(ata.sip_extension, ata.sip_password, {
-          sipServer: resolveAtaSipServer(ata, db) || "",
-          displayName: ata.display_name,
-          setupMode: ataSetupModeForDevice(db, ata),
-        });
-        if (sync.ok && !sync.skipped) ok += 1;
-        else if (!sync.ok) {
-          fail += 1;
-          console.warn(`[freepbx-sync] boot reconcile fail ext=${ata.sip_extension} err=${sync.error}`);
-        }
-      }
-      if (ok || fail) {
-        console.log(`[freepbx-sync] boot reconcile: ${ok} ok, ${fail} failed (${atas.length} ATA(s))`);
-      }
-    })().catch((e) => console.warn("[freepbx-sync] boot reconcile error:", (e as Error).message || e));
+    const check = () =>
+      publicIpWatch
+        .check()
+        .catch((e) => console.warn("[freepbx-sync] reconcile error:", (e as Error).message || e));
+    void check();
+    setInterval(check, 5 * 60_000).unref();
   }
 });
