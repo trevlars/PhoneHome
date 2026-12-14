@@ -150,5 +150,17 @@ class PhonesTest(unittest.TestCase):
         self.assertEqual([p.key for p in MOD.check_phones(state)], ["phone:2003"])
 
 
+class SupervisorTest(unittest.TestCase):
+    def test_reports_asterisk_running_without_safe_asterisk(self) -> None:
+        MOD.ct = lambda *_: "165867\n"
+        self.assertEqual(MOD.check_supervisor({}), [])
+
+        def none_found(*_):
+            raise MOD.subprocess.CalledProcessError(1, "pgrep")
+
+        MOD.ct = none_found
+        self.assertEqual([p.key for p in MOD.check_supervisor({})], ["supervisor"])
+
+
 if __name__ == "__main__":
     unittest.main()

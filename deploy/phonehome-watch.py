@@ -161,6 +161,22 @@ def check_bridge(_state: dict) -> list[Problem]:
     return [] if health.get("ari") else [Problem("bridge", text, 10 * MIN)]
 
 
+def check_supervisor(_state: dict) -> list[Problem]:
+    """safe_asterisk starts Asterisk again after a crash.
+
+    Starting FreePBX from a terminal leaves Asterisk up without it.
+    """
+    try:
+        ct(FREEPBX_CT, "pgrep", "-f", "safe_asterisk -U")
+    except subprocess.CalledProcessError:
+        text = (
+            "Nothing will restart Asterisk if it crashes. While no call is up, run "
+            "systemctl restart freepbx in the FreePBX container."
+        )
+        return [Problem("supervisor", text, 10 * MIN)]
+    return []
+
+
 def check_rtp(_state: dict) -> list[Problem]:
     live = rtp_range(ct(FREEPBX_CT, "asterisk", "-rx", "rtp show settings"))
     if live == RTP_RANGE:
@@ -261,6 +277,7 @@ def check_backups(_state: dict) -> list[Problem]:
 CHECKS = (
     check_hub,
     check_bridge,
+    check_supervisor,
     check_rtp,
     check_phones,
     check_media_address,

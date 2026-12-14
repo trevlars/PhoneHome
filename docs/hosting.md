@@ -147,6 +147,15 @@ Invite links use `PUBLIC_BASE_URL` (`https://mothership.example:8443` on the lab
 
 The ARI bridge terminates WebRTC toward softphones. It must use the **same coturn** as `/api/ice`, or off-LAN softphones will **ring with no audio** while softphone↔softphone still works. `phonehome-bridge` reads `TURN_*` from `/var/lib/kids-landline/bridge.env` (also synced by `deploy/phonehome-sync-public-url.sh`). Lab LAN TURN should be **coturn on PVE** (`turn:192.168.2.31:3478`), not the PhoneHome CT IP.
 
+## Restarting Asterisk by hand
+
+Only while no call is up (`asterisk -rx 'core show channels concise'` lists no `PJSIP/` leg):
+
+- **Asterisk alone:** `asterisk -rx 'core restart now'`. It restarts in place, and phones register again in seconds.
+- **All of FreePBX,** for example after a FreePBX security release: `systemctl restart freepbx`.
+
+Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. Without a terminal, `restart` kills Asterisk and then gives up without starting it. With a temporary one, `start` works, but closing it kills `safe_asterisk`, so nothing restarts Asterisk after a crash.
+
 ## Watch and alerts (Proxmox)
 
 `phonehome-watch.timer` runs on the Proxmox host every 5 minutes. `deploy/proxmox-rsync.sh` installs it. It only reads, and it alerts when something stays broken past a grace period:
@@ -158,7 +167,7 @@ The ARI bridge terminates WebRTC toward softphones. It must use the **same cotur
 | House phones | one that was online is offline for 30 minutes |
 | Hub, bridge, public address | not answering for 10 to 20 minutes |
 | Public IP | remote phones or TURN still use an old address after 30 minutes |
-| Asterisk | it restarted |
+| Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
 | Backups | no successful `vzdump` of either container in 8 days |
