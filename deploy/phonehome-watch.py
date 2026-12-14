@@ -106,6 +106,13 @@ def silent_calls(journal: str) -> list[str]:
     ]
 
 
+def cleartext_sip_blocked(rules: str) -> bool:
+    """Whether phonehome-sip-lanonly.sh's rule is loaded, in its nft or iptables form."""
+    nft = re.search(r"udp dport 5060 ip saddr != \{[^}]*\} (counter [^\n]*)?drop", rules)
+    jump = "-A INPUT -p udp -m udp --dport 5060 -j PHONEHOME_SIP_LAN" in rules
+    return bool(nft) or (jump and "-A PHONEHOME_SIP_LAN -j DROP" in rules)
+
+
 def stale_media(conf: str, public_ip: str) -> list[str]:
     """Remote extensions whose media_address is not the current public IP."""
     blocks = re.findall(r"ATA (\d+) \(remote\)\n\[\1\]\(\+\)\n((?:[^;\n]+\n?)*)", conf)
@@ -175,6 +182,18 @@ def check_supervisor(_state: dict) -> list[Problem]:
         )
         return [Problem("supervisor", text, 10 * MIN)]
     return []
+
+
+def check_cleartext_sip(_state: dict) -> list[Problem]:
+    """UDP 5060 must stay closed to the internet (docs/privacy-security.md)."""
+    rules = ct(FREEPBX_CT, "sh", "-c", "nft list ruleset 2>/dev/null; iptables -S 2>/dev/null || true")
+    if cleartext_sip_blocked(rules):
+        return []
+    text = (
+        "Unencrypted SIP is open to the internet: the rule that blocks it is gone. "
+        "Run phonehome-sip-lanonly.sh in the FreePBX container."
+    )
+    return [Problem("cleartext-sip", text)]
 
 
 def check_rtp(_state: dict) -> list[Problem]:
@@ -278,6 +297,7 @@ CHECKS = (
     check_hub,
     check_bridge,
     check_supervisor,
+    check_cleartext_sip,
     check_rtp,
     check_phones,
     check_media_address,

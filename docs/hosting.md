@@ -168,6 +168,7 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | Hub, bridge, public address | not answering for 10 to 20 minutes |
 | Public IP | remote phones or TURN still use an old address after 30 minutes |
 | Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
+| Cleartext SIP | the rule that keeps UDP 5060 closed to the internet is missing |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
 | Backups | no successful `vzdump` of either container in 8 days |

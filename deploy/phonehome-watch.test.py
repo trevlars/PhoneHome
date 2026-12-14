@@ -74,6 +74,19 @@ class ParsingTest(unittest.TestCase):
         )
         self.assertEqual(MOD.registered(contacts), {"2002"})
 
+    def test_cleartext_sip_blocked(self) -> None:
+        nft = (
+            "table inet phonehome_sip {\n\tchain input {\n\t\ttype filter hook input priority filter - 10; policy accept;\n"
+            "\t\tudp dport 5060 ip saddr != { 10.0.0.0/8, 127.0.0.0/8 } counter packets 12 bytes 900 drop\n\t}\n}\n"
+        )
+        old = "-A INPUT -p udp -m udp --dport 5060 -j PHONEHOME_SIP_LAN\n-A PHONEHOME_SIP_LAN -j DROP\n"
+        # What was left after a FreePBX restart on Dec 14.
+        wiped = "-P INPUT ACCEPT\n-A INPUT -j fail2ban-SIP\n-A INPUT -j fail2ban-recidive\n"
+        self.assertTrue(MOD.cleartext_sip_blocked(nft))
+        self.assertTrue(MOD.cleartext_sip_blocked(old))
+        self.assertFalse(MOD.cleartext_sip_blocked(wiped))
+        self.assertFalse(MOD.cleartext_sip_blocked(""))
+
     def test_stale_media_looks_at_every_remote_block_and_no_home_block(self) -> None:
         conf = "\n".join(
             f"; PhoneHome ATA {ext} ({mode})\n[{ext}](+)\nmedia_encryption=sdes\nmedia_address={ip}\nrtp_keepalive=15\n"
