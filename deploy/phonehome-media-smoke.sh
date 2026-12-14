@@ -12,6 +12,12 @@ fi
 echo "==> bridged unit tests (media invariants)"
 (cd "$ROOT/bridged" && npm test --silent)
 
+if command -v python3 >/dev/null 2>&1; then
+  echo "==> FreePBX helper tests (RTP range, remote media address) and watch tests"
+  python3 "$ROOT/deploy/phonehome-set-sip-secret.test.py"
+  python3 "$ROOT/deploy/phonehome-watch.test.py"
+fi
+
 echo "==> analog media source guard"
 node --input-type=module -e "
 import fs from 'node:fs';

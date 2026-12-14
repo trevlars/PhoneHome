@@ -1,0 +1,11 @@
+[Unit]
+Description=PhoneHome watch: alert when calls, house phones, backups or disks break
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/phonehome/freepbx-syncd.env
+EnvironmentFile=-/etc/phonehome/watch.env
+ExecStart=/usr/bin/python3 /usr/local/sbin/phonehome-watch
+TimeoutStartSec=4min

@@ -78,6 +78,9 @@ services:
       - --max-port=49200
       - --fingerprint
       - --lt-cred-mech
+      - --no-cli
+      - --no-tcp-relay
+      - --no-multicast-peers
       - --user=${TURN_USERNAME:-phonehome}:${TURN_CREDENTIAL:-change-me}
       - --realm=phonehome
       - --external-ip=${TURN_EXTERNAL_IP:-}

@@ -19,6 +19,8 @@
 #     local_net (deploy/freepbx-overlay.mjs) and compared with what is live on
 #     the FreePBX CT. Only files that differ are pushed, and Asterisk reloads only
 #     when one of its configs really changed (comments are ignored).
+#     Every run also checks that Asterisk's RTP ports match the router forward,
+#     and stops before the service restart if it cannot make them match.
 #     PHONEHOME_FREEPBX_SYNC=1 pushes every Asterisk file and reloads anyway;
 #     PHONEHOME_FREEPBX_SYNC=skip leaves FreePBX and the PVE helpers alone;
 #     FREEPBX_LOCAL_NET=<cidr,...|none> replaces local_net (default: keep live).
@@ -171,6 +173,10 @@ EOS
 phonehome-set-sip-secret.py|pve|/usr/local/sbin/phonehome-set-sip-secret|755
 phonehome-freepbx-syncd.py|pve|/usr/local/sbin/phonehome-freepbx-syncd|755
 phonehome-freepbx-syncd.service|pve|/etc/systemd/system/phonehome-freepbx-syncd.service|644
+sync-phonehome-sip-cert.sh|pve|/usr/local/sbin/sync-phonehome-sip-cert.sh|755
+phonehome-watch.py|pve|/usr/local/sbin/phonehome-watch|755
+phonehome-watch.service|pve|/etc/systemd/system/phonehome-watch.service|644
+phonehome-watch.timer|pve|/etc/systemd/system/phonehome-watch.timer|644
 phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
 HELPERS
   FREEPBX_HELPERS="${FREEPBX_HELPERS%$'\n'}"
@@ -267,7 +273,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
   # audio (SDP advertised the FreePBX LAN IP), so a failed public lookup keeps
   # the address that is already there instead of dropping it.
   echo "==> FreePBX syncd settings (SIP host and public media IP for remote adapters)"
-  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' CT_IP='$CT_IP' bash -s" <<'SYNC'
+  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' PHONEHOME_CT='$CTID' CT_IP='$CT_IP' bash -s" <<'SYNC'
 set -euo pipefail
 ENV=/etc/phonehome/freepbx-syncd.env
 mkdir -p /etc/phonehome
@@ -294,7 +300,7 @@ if [[ -z "$MEDIA_IP" && -f "$ENV" ]]; then
   echo "WARN: public A for $SIP_HOST was missing or private. Keeping PHONEHOME_PUBLIC_MEDIA_IP from $ENV." >&2
 fi
 if [[ -f "$ENV" ]]; then
-  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT)=' "$ENV" || true)"
+  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT|PHONEHOME_CT)=' "$ENV" || true)"
 else
   PVE_IP="$(hostname -I | awk '{print $1}')"
   BASE="FREEPBX_SYNC_BIND_HOST=0.0.0.0
@@ -306,6 +312,7 @@ fi
 WANT="$(
   if [[ -n "$BASE" ]]; then printf '%s\n' "$BASE"; fi
   echo "FREEPBX_CT=$FREEPBX_CT"
+  echo "PHONEHOME_CT=$PHONEHOME_CT"
   echo "SIP_PUBLIC_HOST=$SIP_HOST"
   echo "PHONEHOME_SIP_PUBLIC_HOST=$SIP_HOST"
   if [[ -n "$MEDIA_IP" ]]; then echo "PHONEHOME_PUBLIC_MEDIA_IP=$MEDIA_IP"; fi
@@ -327,6 +334,9 @@ SYNC
     ssh -n "$PVE" "systemctl enable --now phonehome-freepbx-syncd >/dev/null 2>&1 || true"
   fi
   echo "phonehome-freepbx-syncd: $(ssh -n "$PVE" "systemctl is-active phonehome-freepbx-syncd" || true)"
+  # Alerts the host when calls, phones, backups or disks break (docs/hosting.md).
+  ssh -n "$PVE" "systemctl daemon-reload && systemctl enable --now phonehome-watch.timer >/dev/null 2>&1 || true"
+  echo "phonehome-watch.timer: $(ssh -n "$PVE" "systemctl is-active phonehome-watch.timer" || true)"
 
   if [[ -n "$FREEPBX_PUSHES" ]]; then
     echo "==> FreePBX CT $FREEPBX_CT overlay: $(list_or_none "$FREEPBX_PUSHES" 2) (reload: $FREEPBX_RELOAD)"
@@ -349,23 +359,22 @@ mkdir -p /var/cache/asterisk
 chown asterisk:asterisk /var/cache/asterisk
 chmod 775 /var/cache/asterisk
 asterisk -rx \"module reload app_flite.so\" >/dev/null 2>&1 || true
-# Dialplan/flite/AOR overlays — full reload regenerates rtp_additional to 20000.
+# Dialplan/flite/AOR overlays.
 fwconsole reload
-# CRITICAL: pin AFTER reload. Asterisk reads rtp_additional before rtp_custom,
-# so custom alone never wins. Mismatch with eero UDP 10000–10200 = ring/no audio.
-if [[ -f /etc/asterisk/rtp_additional.conf ]]; then
-  sed -i \"s/^rtpstart=.*/rtpstart=10000/\" /etc/asterisk/rtp_additional.conf || true
-  sed -i \"s/^rtpend=.*/rtpend=10200/\" /etc/asterisk/rtp_additional.conf || true
-  sed -i \"s/^strictrtp=.*/strictrtp=no/\" /etc/asterisk/rtp_additional.conf || true
-fi
-asterisk -rx \"module reload res_rtp_asterisk.so\" >/dev/null 2>&1 || true
 curl -sS -o /dev/null -w \"freepbx-media-health:%{http_code}\\n\" --connect-timeout 3 http://$CT_IP:8790/health || true
-asterisk -rx \"rtp show settings\" 2>/dev/null | grep -E \"Port (start|end)\" || true
 '"
     fi
   else
     echo "==> FreePBX CT $FREEPBX_CT overlay already matches this checkout: no FreePBX change, no reload."
   fi
+
+  # Every deploy, even when nothing above changed. Any reload outside this script
+  # could put Asterisk back on FreePBX's default 10000-20000 while the router only
+  # forwards 10000-10200. The Dec 8 deploy skipped this with "no change", and
+  # remote phones went on ringing with no audio. Reloads only res_rtp_asterisk,
+  # and only when the live range is wrong.
+  echo "==> RTP ports (must match the router's UDP forward)"
+  ssh -n "$PVE" "pct exec $FREEPBX_CT -- /usr/local/sbin/phonehome-set-sip-secret --rtp-range"
 fi
 
 wait_for_no_calls "restart kids-landline and phonehome-bridge"

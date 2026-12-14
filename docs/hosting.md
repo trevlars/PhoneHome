@@ -63,9 +63,9 @@ Add eero port forwards → **PVE** `192.168.2.31` (SIP TLS via proxy) / FreePBX 
 
 Do **not** forward UDP 5060 for PhoneHome ATAs. Cleartext SIP is not a supported production path (`docs/privacy-security.md`).
 
-Confirm FreePBX live range with `rtp show settings` — **Port end must be 10200**. Deploy (`proxmox-rsync.sh`) and `phonehome-set-sip-secret` pin `rtp_additional.conf` **after** every `fwconsole reload` (FreePBX regenerates `rtpend=20000`; Asterisk reads that file before `rtp_custom.conf`, so custom alone never wins). A call that SDP-offers e.g. `m=audio 14842` will ring with **no audio** when eero only forwards 10000–10200.
+Confirm FreePBX live range with `rtp show settings` — **Port end must be 10200**. Asterisk reads `rtp_additional.conf` before `rtp_custom.conf`, so custom alone never wins, and FreePBX rewrites `rtp_additional.conf` on every `fwconsole reload` from its own saved settings (default 10000–20000). `phonehome-set-sip-secret` saves 10000–10200 there, on every line sync and every deploy, so any reload keeps it. To check and repair by hand, run `phonehome-set-sip-secret --rtp-range` on FreePBX; the doctor reports a mismatch. FreePBX only reads `kvstore_Sipsettings` rows with `id='noid'`: hand-added rows with a NULL id look right and do nothing, and a hand-run reload on Nov 9, 2026 left remote phones silent for five weeks before anyone noticed. A call that SDP-offers e.g. `m=audio 14842` will ring with **no audio** when eero only forwards 10000–10200.
 
-If the eero app says the external port is already in use when widening the range, **edit is blocked by the existing rule** — keep **UDP 10000–10200 → 192.168.2.105** and rely on the post-reload pin. To widen instead: delete the old RTP forward, then create **UDP 10000–20000 → 192.168.2.105** (optional).
+If the eero app says the external port is already in use when widening the range, **edit is blocked by the existing rule** — keep **UDP 10000–10200 → 192.168.2.105**. A wider forward is not needed: Asterisk stays inside this range.
 
 TLS transport `local_net` must stay narrow (`192.168.1.0/24` for the lab ATA LAN). A wide `10.0.0.0/8` makes remote ATAs (Contact rewritten to the PVE SIP proxy) look local, so Asterisk puts private RTP in SDP — **ring, no audio**. Remote endpoints also get `media_address=<public IP>` via `phonehome-set-sip-secret`.
 
@@ -86,7 +86,7 @@ systemctl start phonehome-sip-cert-sync.service   # first sync; output in journa
 
 The unit reads `SIP_PUBLIC_HOST` and `FREEPBX_CT` from `/etc/phonehome/freepbx-syncd.env`, which `deploy/proxmox-rsync.sh` writes, so run a deploy first. By hand: `SIP_HOST=<host> FREEPBX_CT=<id> /usr/local/sbin/sync-phonehome-sip-cert.sh`.
 
-The daily run pushes and reloads `res_pjsip` only when Caddy's cert or key differs from FreePBX's copy, and only while no call is up. The TLS transport has `allow_reload=yes`, so that reload rebuilds it and can drop every line's registration. A busy line or an unreachable Asterisk defers the update to the next day: exit 75, nothing changed. The script never falls back to `fwconsole reload`. `SIP_CERT_SYNC_FORCE=1` re-pushes an unchanged cert, still only when idle.
+The daily run pushes the cert and restarts Asterisk only when Caddy's cert or key differs from FreePBX's copy, and only while no call is up. Phones register again within about a minute. It restarts instead of reloading `res_pjsip` because a reload rebuilds the TLS listener under the connected phones and corrupts pjproject's memory: Asterisk then crashed with `unhandled exception PJLIB/No memory` seconds to hours later, 9 times from Nov 10 to Dec 4, 2026. A busy line or an unreachable Asterisk defers the update to the next day: exit 75, nothing changed. `SIP_CERT_SYNC_FORCE=1` re-pushes an unchanged cert, still only when idle. `deploy/proxmox-rsync.sh` keeps the installed script current.
 
 Verify LE on FreePBX: `pct exec 121 -- openssl x509 -in /etc/asterisk/keys/phonehome-sip.crt -noout -issuer -ext subjectAltName` should show Let’s Encrypt + `DNS:mothership.example`.
 
@@ -147,6 +147,57 @@ Invite links use `PUBLIC_BASE_URL` (`https://mothership.example:8443` on the lab
 
 The ARI bridge terminates WebRTC toward softphones. It must use the **same coturn** as `/api/ice`, or off-LAN softphones will **ring with no audio** while softphone↔softphone still works. `phonehome-bridge` reads `TURN_*` from `/var/lib/kids-landline/bridge.env` (also synced by `deploy/phonehome-sync-public-url.sh`). Lab LAN TURN should be **coturn on PVE** (`turn:192.168.2.31:3478`), not the PhoneHome CT IP.
 
+## Restarting Asterisk by hand
+
+Only while no call is up (`asterisk -rx 'core show channels concise'` lists no `PJSIP/` leg):
+
+- **Asterisk alone:** `asterisk -rx 'core restart now'`. It restarts in place, and phones register again in seconds.
+- **All of FreePBX,** for example after a FreePBX security release: `systemctl restart freepbx`.
+
+Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. Without a terminal, `restart` kills Asterisk and then gives up without starting it. With a temporary one, `start` works, but closing it kills `safe_asterisk`, so nothing restarts Asterisk after a crash.
+
+## Watch and alerts (Proxmox)
+
+`phonehome-watch.timer` runs on the Proxmox host every 5 minutes. `deploy/proxmox-rsync.sh` installs it. It only reads, and it alerts when something stays broken past a grace period:
+
+| Check | Alerts when |
+| --- | --- |
+| Calls | a finished call had no audio from a house phone |
+| RTP ports | Asterisk's range differs from the router's forward |
+| House phones | one that was online is offline for 30 minutes |
+| Hub, bridge, public address | not answering for 10 to 20 minutes |
+| Public IP | remote phones or TURN still use an old address after 30 minutes |
+| Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
+| Cleartext SIP | the rule that keeps UDP 5060 closed to the internet is missing |
+| Certificates | under 14 days left, or not valid |
+| Disks and thin pools | 90% full |
+| Backups | no successful `vzdump` of either container in 8 days |
+
+It sends one message when a problem starts, one a day while it lasts, and one when it is fixed. Messages name extensions, not people, because they pass through push services.
+
+To receive them, put a webhook that accepts `{"title", "message"}` in `/etc/phonehome/watch.env` (mode 600). Home Assistant: an automation with a local-only webhook trigger and a `notify.send_message` action.
+
+```bash
+PHONEHOME_ALERT_WEBHOOK=http://homeassistant.lan:8123/api/webhook/<long random id>
+```
+
+Check by hand: `set -a; . /etc/phonehome/freepbx-syncd.env; set +a; phonehome-watch --dry-run`
+
+## Backups (Proxmox)
+
+The family database, voicemails, line secrets and PBX config live in two containers and nowhere else, so schedule `vzdump` for both. Use a different disk, and keep the archives readable by root only: they hold everything the containers do, and `vzdump` writes them world-readable.
+
+```bash
+chmod 700 <backup-storage-path>
+pvesh create /cluster/backup --id phonehome-nightly --vmid <phonehome-ct>,<freepbx-ct> \
+  --storage <backup-storage> --schedule '01:30' --mode snapshot --compress zstd \
+  --tmpdir /var/tmp --prune-backups 'keep-daily=3,keep-weekly=3' --repeat-missed 1
+```
+
+`--tmpdir` is required with the private folder. Unprivileged containers are read by a process that is not root, which cannot reach temp files inside it, so every backup fails with `exit code 2`. Use it for manual `vzdump` runs to that storage too.
+
+An archive is only a backup once it restores. Extract `kids-landline.db` with its `-wal` file and run `PRAGMA integrity_check` on it.
+
 ## Docker alternative
 
 ```bash
@@ -182,7 +233,27 @@ Environment=TURN_USERNAME=kidslandline
 Environment=TURN_CREDENTIAL=...   # from /root/.kids-landline-turn-creds on PVE
 ```
 
-Verify: `curl -sS http://192.168.2.106:8787/api/ice` should include a `turn:` entry (not only Google STUN).
+Verify: `/api/ice` includes a `turn:` entry for a signed-in device: `curl -sS -H "X-Session-Id: $SID" http://192.168.2.106:8787/api/ice`. Without a session it returns only public STUN, because TURN credentials let their holder relay traffic through this network.
+
+Use the hostname in `TURN_URLS` (`turn:mothership.example:3478`), not the public IP, so an ISP address change does not strand it.
+
+**Harden `/etc/turnserver.conf` before forwarding its ports.** A TURN user can otherwise reach any address the host can, including your router and other servers. Allow only the bridge, coturn itself and the LAN phones:
+
+```ini
+no-cli
+no-tcp-relay
+no-multicast-peers
+user-quota=12
+# Deny every private range, then allow the bridge (.106) and coturn itself (.31).
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+allowed-peer-ip=192.168.2.106
+allowed-peer-ip=192.168.2.31
+# Optional: the Wi-Fi phones' range, without the router and DNS server addresses.
+allowed-peer-ip=192.168.1.50-192.168.1.250
+```
 
 ### eero port forwards (required for internet callers)
 
@@ -196,7 +267,7 @@ Without those forwards, `/api/ice` can list TURN but phones **outside** Cameron�
 
 ### How to test
 
-1. Confirm `/api/ice` returns TURN.
+1. Confirm `/api/ice` returns TURN for a signed-in device (see above).
 2. Phone A on **cellular**, phone B on a **different home Wi‑Fi** (not Cameron’s LAN).
 3. Both open the HTTPS trycloudflare URL, sign in, approve each other, Call.
 4. If it fails, flash may say the network may need TURN — check eero forwards + `journalctl -u coturn -n 50` on PVE.
