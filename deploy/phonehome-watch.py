@@ -82,28 +82,36 @@ def registered(show_contacts: str) -> set[str]:
     return set(re.findall(r"Contact:\s+(\d+)/\S+\s+\S+\s+Avail\b", show_contacts))
 
 
-def silent_calls(journal: str) -> list[str]:
-    """Finished calls where a house phone's audio never arrived."""
+def silent_calls(journal: str) -> dict[str, str]:
+    """Finished calls where one side's audio never arrived: {call: "house phone" or "app"}."""
     calls: dict[str, dict] = {}
     for line in journal.splitlines():
         m = re.search(r"RTP summary (\S+) call=(call_[\w-]+)", line)
         if not m:
             continue
-        c = calls.setdefault(m[2], {"ended": False, "sent": 0, "legs": {}})
+        c = calls.setdefault(m[2], {"ended": False, "sent": 0, "app": None, "legs": {}})
         c["ended"] |= m[1] != "5s"
-        for name, value in re.findall(r"\b(sipOut|fxsIn|callerRx|calleeRx|callerTx|calleeTx)=(\d+)", line):
+        for name, value in re.findall(
+            r"\b(webrtcIn|sipOut|fxsIn|callerRx|calleeRx|callerTx|calleeTx)=(\d+)", line
+        ):
             n = int(value)
             if name in ("fxsIn", "callerRx", "calleeRx"):
                 c["legs"][name] = max(n, c["legs"].get(name, 0))
+            elif name == "webrtcIn":
+                c["app"] = max(n, c["app"] or 0)
             else:
                 c["sent"] = max(n, c["sent"])
-    return [
-        call
-        for call, c in calls.items()
+    silent = {}
+    for call, c in calls.items():
+        if not c["ended"]:
+            continue
         # A leg that is already gone reports 0 in the last line, so only a leg
         # that never reported anything counts.
-        if c["ended"] and c["sent"] >= SILENT_MIN_PACKETS and 0 in c["legs"].values()
-    ]
+        if c["sent"] >= SILENT_MIN_PACKETS and 0 in c["legs"].values():
+            silent[call] = "house phone"
+        elif c["app"] == 0 and c["legs"].get("fxsIn", 0) >= SILENT_MIN_PACKETS:
+            silent[call] = "app"
+    return silent
 
 
 def cleartext_sip_blocked(rules: str) -> bool:
@@ -327,7 +335,7 @@ def new_events(state: dict, now: float) -> list[tuple[str, str]]:
         PHONEHOME_CT, "journalctl", "-u", "phonehome-bridge", "--since", f"@{since}", "--no-pager", "-o", "cat"
     )
     known = state.get("events", {})
-    for call in silent_calls(journal):
+    for call, side in silent_calls(journal).items():
         if f"silent:{call}" in known:
             continue
         exts = ct(
@@ -335,7 +343,8 @@ def new_events(state: dict, now: float) -> list[tuple[str, str]]:
             "SELECT group_concat(a.sip_extension, ' and ') FROM call_logs c JOIN ata_devices a "
             f"ON a.line_id IN (c.from_line_id, c.to_line_id) WHERE c.id='{call}'",
         ).strip()
-        events.append((f"silent:{call}", f"A call with house phone {exts or '(unknown)'} had no audio from it."))
+        text = f"A call with house phone {exts or '(unknown)'} had no audio from the {side}."
+        events.append((f"silent:{call}", text))
     return events
 
 
