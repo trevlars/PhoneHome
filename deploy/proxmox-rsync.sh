@@ -174,6 +174,9 @@ phonehome-set-sip-secret.py|pve|/usr/local/sbin/phonehome-set-sip-secret|755
 phonehome-freepbx-syncd.py|pve|/usr/local/sbin/phonehome-freepbx-syncd|755
 phonehome-freepbx-syncd.service|pve|/etc/systemd/system/phonehome-freepbx-syncd.service|644
 sync-phonehome-sip-cert.sh|pve|/usr/local/sbin/sync-phonehome-sip-cert.sh|755
+phonehome-watch.py|pve|/usr/local/sbin/phonehome-watch|755
+phonehome-watch.service|pve|/etc/systemd/system/phonehome-watch.service|644
+phonehome-watch.timer|pve|/etc/systemd/system/phonehome-watch.timer|644
 phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
 HELPERS
   FREEPBX_HELPERS="${FREEPBX_HELPERS%$'\n'}"
@@ -270,7 +273,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
   # audio (SDP advertised the FreePBX LAN IP), so a failed public lookup keeps
   # the address that is already there instead of dropping it.
   echo "==> FreePBX syncd settings (SIP host and public media IP for remote adapters)"
-  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' CT_IP='$CT_IP' bash -s" <<'SYNC'
+  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' PHONEHOME_CT='$CTID' CT_IP='$CT_IP' bash -s" <<'SYNC'
 set -euo pipefail
 ENV=/etc/phonehome/freepbx-syncd.env
 mkdir -p /etc/phonehome
@@ -297,7 +300,7 @@ if [[ -z "$MEDIA_IP" && -f "$ENV" ]]; then
   echo "WARN: public A for $SIP_HOST was missing or private. Keeping PHONEHOME_PUBLIC_MEDIA_IP from $ENV." >&2
 fi
 if [[ -f "$ENV" ]]; then
-  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT)=' "$ENV" || true)"
+  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT|PHONEHOME_CT)=' "$ENV" || true)"
 else
   PVE_IP="$(hostname -I | awk '{print $1}')"
   BASE="FREEPBX_SYNC_BIND_HOST=0.0.0.0
@@ -309,6 +312,7 @@ fi
 WANT="$(
   if [[ -n "$BASE" ]]; then printf '%s\n' "$BASE"; fi
   echo "FREEPBX_CT=$FREEPBX_CT"
+  echo "PHONEHOME_CT=$PHONEHOME_CT"
   echo "SIP_PUBLIC_HOST=$SIP_HOST"
   echo "PHONEHOME_SIP_PUBLIC_HOST=$SIP_HOST"
   if [[ -n "$MEDIA_IP" ]]; then echo "PHONEHOME_PUBLIC_MEDIA_IP=$MEDIA_IP"; fi
@@ -330,6 +334,9 @@ SYNC
     ssh -n "$PVE" "systemctl enable --now phonehome-freepbx-syncd >/dev/null 2>&1 || true"
   fi
   echo "phonehome-freepbx-syncd: $(ssh -n "$PVE" "systemctl is-active phonehome-freepbx-syncd" || true)"
+  # Alerts the host when calls, phones, backups or disks break (docs/hosting.md).
+  ssh -n "$PVE" "systemctl daemon-reload && systemctl enable --now phonehome-watch.timer >/dev/null 2>&1 || true"
+  echo "phonehome-watch.timer: $(ssh -n "$PVE" "systemctl is-active phonehome-watch.timer" || true)"
 
   if [[ -n "$FREEPBX_PUSHES" ]]; then
     echo "==> FreePBX CT $FREEPBX_CT overlay: $(list_or_none "$FREEPBX_PUSHES" 2) (reload: $FREEPBX_RELOAD)"

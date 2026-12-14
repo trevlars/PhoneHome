@@ -147,6 +147,44 @@ Invite links use `PUBLIC_BASE_URL` (`https://mothership.example:8443` on the lab
 
 The ARI bridge terminates WebRTC toward softphones. It must use the **same coturn** as `/api/ice`, or off-LAN softphones will **ring with no audio** while softphone↔softphone still works. `phonehome-bridge` reads `TURN_*` from `/var/lib/kids-landline/bridge.env` (also synced by `deploy/phonehome-sync-public-url.sh`). Lab LAN TURN should be **coturn on PVE** (`turn:192.168.2.31:3478`), not the PhoneHome CT IP.
 
+## Watch and alerts (Proxmox)
+
+`phonehome-watch.timer` runs on the Proxmox host every 5 minutes. `deploy/proxmox-rsync.sh` installs it. It only reads, and it alerts when something stays broken past a grace period:
+
+| Check | Alerts when |
+| --- | --- |
+| Calls | a finished call had no audio from a house phone |
+| RTP ports | Asterisk's range differs from the router's forward |
+| House phones | one that was online is offline for 30 minutes |
+| Hub, bridge, public address | not answering for 10 to 20 minutes |
+| Public IP | remote phones or TURN still use an old address after 30 minutes |
+| Asterisk | it restarted |
+| Certificates | under 14 days left, or not valid |
+| Disks and thin pools | 90% full |
+| Backups | no successful `vzdump` of either container in 8 days |
+
+It sends one message when a problem starts, one a day while it lasts, and one when it is fixed. Messages name extensions, not people, because they pass through push services.
+
+To receive them, put a webhook that accepts `{"title", "message"}` in `/etc/phonehome/watch.env` (mode 600). Home Assistant: an automation with a local-only webhook trigger and a `notify.send_message` action.
+
+```bash
+PHONEHOME_ALERT_WEBHOOK=http://homeassistant.lan:8123/api/webhook/<long random id>
+```
+
+Check by hand: `set -a; . /etc/phonehome/freepbx-syncd.env; set +a; phonehome-watch --dry-run`
+
+## Backups (Proxmox)
+
+The family database, voicemails, line secrets and PBX config live in two containers and nowhere else, so schedule `vzdump` for both. Use a different disk, and keep the archives readable by root only: they hold everything the containers do.
+
+```bash
+pvesh create /cluster/backup --id phonehome-daily --vmid <phonehome-ct>,<freepbx-ct> \
+  --storage <backup-storage> --schedule '01:30' --mode snapshot --compress zstd \
+  --prune-backups 'keep-daily=4,keep-weekly=3' --repeat-missed 1
+```
+
+An archive is only a backup once it restores. Extract `kids-landline.db` with its `-wal` file and run `PRAGMA integrity_check` on it.
+
 ## Docker alternative
 
 ```bash

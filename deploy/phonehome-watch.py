@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Tell the host when something that carries family calls has broken.
+
+Runs on the Proxmox host every 5 minutes (phonehome-watch.timer). It only reads.
+In Nov-Dec 2026 remote house phones were silent for five weeks and nothing said
+so: the phones registered and rang, and every service looked healthy.
+
+Alerts go to PHONEHOME_ALERT_WEBHOOK as JSON {"title", "message"}, for example a
+Home Assistant webhook automation. Without one they only reach the journal.
+Messages name extensions, never people, because they pass through push services.
+
+Settings come from /etc/phonehome/freepbx-syncd.env (proxmox-rsync.sh writes it),
+then /etc/phonehome/watch.env (written by hand):
+  PHONEHOME_CT, FREEPBX_CT   container ids, required
+  SIP_PUBLIC_HOST            public name remote phones use
+  PHONEHOME_ALERT_WEBHOOK    optional
+  PHONEHOME_RTP_RANGE        the router's UDP forward, default 10000-10200
+
+`phonehome-watch --dry-run` prints every check, sends nothing and saves nothing.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+PHONEHOME_CT = os.environ.get("PHONEHOME_CT", "").strip()
+FREEPBX_CT = os.environ.get("FREEPBX_CT", "").strip()
+SIP_HOST = os.environ.get("SIP_PUBLIC_HOST", "").strip()
+WEBHOOK = os.environ.get("PHONEHOME_ALERT_WEBHOOK", "").strip()
+RTP_RANGE = os.environ.get("PHONEHOME_RTP_RANGE", "").strip() or "10000-10200"
+STATE = Path(os.environ.get("PHONEHOME_WATCH_STATE", "/var/lib/phonehome/watch.json"))
+DB = "/var/lib/kids-landline/kids-landline.db"
+
+MIN = 60
+DAY = 24 * 3600
+REMIND = DAY
+DISK_PCT = 90
+CERT_DAYS = 14
+BACKUP_DAYS = 8
+# Five seconds of audio sent to the house phone. Shorter calls prove nothing.
+SILENT_MIN_PACKETS = 250
+
+
+class Problem:
+    """Something wrong right now. Alerts once it has lasted `grace` seconds."""
+
+    def __init__(self, key: str, text: str, grace: int = 0) -> None:
+        self.key, self.text, self.grace = key, text, grace
+
+
+def run(*cmd: str, timeout: int = 30) -> str:
+    return subprocess.run(
+        cmd, check=True, capture_output=True, text=True, timeout=timeout
+    ).stdout
+
+
+def ct(ctid: str, *cmd: str) -> str:
+    return run("pct", "exec", ctid, "--", *cmd)
+
+
+# ---------------------------------------------------------------- parsing ----
+
+
+def rtp_range(show_settings: str) -> str | None:
+    start = re.search(r"Port start:\s*(\d+)", show_settings)
+    end = re.search(r"Port end:\s*(\d+)", show_settings)
+    return f"{start[1]}-{end[1]}" if start and end else None
+
+
+def registered(show_contacts: str) -> set[str]:
+    """Extensions with a Contact that answers qualify."""
+    return set(re.findall(r"Contact:\s+(\d+)/\S+\s+\S+\s+Avail\b", show_contacts))
+
+
+def silent_calls(journal: str) -> list[str]:
+    """Finished calls where a house phone's audio never arrived."""
+    calls: dict[str, dict] = {}
+    for line in journal.splitlines():
+        m = re.search(r"RTP summary (\S+) call=(call_[\w-]+)", line)
+        if not m:
+            continue
+        c = calls.setdefault(m[2], {"ended": False, "sent": 0, "legs": {}})
+        c["ended"] |= m[1] != "5s"
+        for name, value in re.findall(r"\b(sipOut|fxsIn|callerRx|calleeRx|callerTx|calleeTx)=(\d+)", line):
+            n = int(value)
+            if name in ("fxsIn", "callerRx", "calleeRx"):
+                c["legs"][name] = max(n, c["legs"].get(name, 0))
+            else:
+                c["sent"] = max(n, c["sent"])
+    return [
+        call
+        for call, c in calls.items()
+        # A leg that is already gone reports 0 in the last line, so only a leg
+        # that never reported anything counts.
+        if c["ended"] and c["sent"] >= SILENT_MIN_PACKETS and 0 in c["legs"].values()
+    ]
+
+
+def stale_media(conf: str, public_ip: str) -> list[str]:
+    """Remote extensions whose media_address is not the current public IP."""
+    blocks = re.findall(r"ATA (\d+) \(remote\)\n\[\1\]\(\+\)\n((?:[^;\n]+\n?)*)", conf)
+    return [ext for ext, body in blocks if f"media_address={public_ip}" not in body.splitlines()]
+
+
+def backup_ok(log: str, ctid: str) -> bool:
+    """Whether the newest vzdump log for a container ends in success."""
+    return f"Finished Backup of VM {ctid}" in log and "ERROR:" not in log
+
+
+def full_pools(lvs: str, limit: int = DISK_PCT) -> list[tuple[str, int]]:
+    """Thin pools above the limit, from `lvs --noheadings -o vg_name,lv_name,data_percent`."""
+    out = []
+    for line in lvs.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and float(parts[2]) >= limit:
+            out.append((f"{parts[0]}/{parts[1]}", int(float(parts[2]))))
+    return out
+
+
+# ----------------------------------------------------------------- checks ----
+
+
+def check_hub(_state: dict) -> list[Problem]:
+    try:
+        health = json.loads(
+            ct(PHONEHOME_CT, "curl", "-fsS", "--max-time", "8", "http://127.0.0.1:8787/api/health")
+        )
+    except (subprocess.SubprocessError, ValueError):
+        return [Problem("hub", "The PhoneHome server is not answering. No calls work.", 10 * MIN)]
+    url = health.get("publicBaseUrl")
+    if not url:
+        return []
+    try:
+        with urllib.request.urlopen(f"{url}/api/health", timeout=15) as r:
+            r.read()
+    except OSError:
+        # Longer than the ISP's nightly reset.
+        text = "PhoneHome cannot be reached at its public address. Phones outside the home are cut off."
+        return [Problem("public", text, 20 * MIN)]
+    return cert_problem("https", urlsplit(url).hostname, urlsplit(url).port or 443)
+
+
+def check_bridge(_state: dict) -> list[Problem]:
+    text = "The bridge has lost Asterisk. House phones cannot make or take calls."
+    try:
+        health = json.loads(
+            ct(PHONEHOME_CT, "curl", "-fsS", "--max-time", "8", "http://127.0.0.1:8790/health")
+        )
+    except (subprocess.SubprocessError, ValueError):
+        return [Problem("bridge", text, 10 * MIN)]
+    return [] if health.get("ari") else [Problem("bridge", text, 10 * MIN)]
+
+
+def check_rtp(_state: dict) -> list[Problem]:
+    live = rtp_range(ct(FREEPBX_CT, "asterisk", "-rx", "rtp show settings"))
+    if live == RTP_RANGE:
+        return []
+    return [
+        Problem(
+            "rtp",
+            f"House phones outside the home have no audio: Asterisk uses UDP {live or 'unknown'}, "
+            f"the router forwards {RTP_RANGE}. Run phonehome-set-sip-secret --rtp-range on FreePBX.",
+        )
+    ]
+
+
+def check_phones(state: dict) -> list[Problem]:
+    """Phones that were online since this watch started and are not now.
+
+    One that was already unplugged then is not news.
+    """
+    now = registered(ct(FREEPBX_CT, "asterisk", "-rx", "pjsip show contacts"))
+    seen = set(state.setdefault("phones", [])) | now
+    state["phones"] = sorted(seen)
+    return [
+        Problem(f"phone:{ext}", f"House phone {ext} has been offline for 30 minutes.", 30 * MIN)
+        for ext in sorted(seen - now)
+    ]
+
+
+def check_media_address(_state: dict) -> list[Problem]:
+    """The hub syncs a changed public IP by itself within 15 minutes."""
+    if not SIP_HOST:
+        return []
+    answer = run("dig", "+short", "+time=3", "+tries=2", "A", SIP_HOST, "@1.1.1.1")
+    public = re.search(r"^\d+(?:\.\d+){3}$", answer, re.M)
+    if not public:
+        return []
+    problems = []
+    conf = ct(FREEPBX_CT, "cat", "/etc/asterisk/pjsip.endpoint_custom_post.conf")
+    stale = stale_media(conf, public[0])
+    if stale:
+        text = f"House phones {', '.join(stale)} still use the old public address, so their calls are silent."
+        problems.append(Problem("media-address", text, 30 * MIN))
+    turn = Path("/etc/turnserver.conf")
+    external = re.search(r"^external-ip=([\d.]+)", turn.read_text(), re.M) if turn.exists() else None
+    if external and external[1] != public[0]:
+        text = "The TURN relay still advertises the old public address. Update external-ip and restart coturn."
+        problems.append(Problem("turn-address", text, 30 * MIN))
+    return problems
+
+
+def cert_problem(name: str, host: str, port: int, connect_to: str | None = None) -> list[Problem]:
+    try:
+        with socket.create_connection((connect_to or host, port), timeout=10) as raw:
+            with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as tls:
+                expires = ssl.cert_time_to_seconds(tls.getpeercert()["notAfter"])
+    except ssl.SSLCertVerificationError as e:
+        return [Problem(f"cert:{name}", f"The {name} certificate is not valid: {e.verify_message}.")]
+    except OSError:
+        return []  # Unreachable is another check's problem.
+    days = int((expires - time.time()) // DAY)
+    if days >= CERT_DAYS:
+        return []
+    return [Problem(f"cert:{name}", f"The {name} certificate expires in {days} days and has not renewed.")]
+
+
+def check_sip_cert(_state: dict) -> list[Problem]:
+    return cert_problem("house phone (SIP)", SIP_HOST, 5061, "127.0.0.1") if SIP_HOST else []
+
+
+def check_disks(_state: dict) -> list[Problem]:
+    problems = []
+    used = shutil.disk_usage("/")
+    pct = round(100 * (1 - used.free / used.total))
+    if pct >= DISK_PCT:
+        problems.append(Problem("disk:host", f"The Proxmox host's system disk is {pct}% full."))
+    for pool, pct in full_pools(
+        run("lvs", "--noheadings", "-S", "lv_attr=~^t", "-o", "vg_name,lv_name,data_percent")
+    ):
+        text = f"Storage pool {pool} is {pct}% full. At 100% every container on it stops."
+        problems.append(Problem(f"pool:{pool}", text))
+    for ctid in (PHONEHOME_CT, FREEPBX_CT):
+        pct = int(re.search(r"(\d+)%", ct(ctid, "df", "--output=pcent", "/"))[1])
+        if pct >= DISK_PCT:
+            problems.append(Problem(f"disk:{ctid}", f"Container {ctid}'s disk is {pct}% full."))
+    return problems
+
+
+def check_backups(_state: dict) -> list[Problem]:
+    problems = []
+    for ctid in (PHONEHOME_CT, FREEPBX_CT):
+        log = Path(f"/var/log/vzdump/lxc-{ctid}.log")
+        fresh = log.exists() and time.time() - log.stat().st_mtime < BACKUP_DAYS * DAY
+        if not (fresh and backup_ok(log.read_text(errors="replace"), ctid)):
+            text = f"Container {ctid} has no successful backup from the last {BACKUP_DAYS} days."
+            problems.append(Problem(f"backup:{ctid}", text))
+    return problems
+
+
+CHECKS = (
+    check_hub,
+    check_bridge,
+    check_rtp,
+    check_phones,
+    check_media_address,
+    check_sip_cert,
+    check_disks,
+    check_backups,
+)
+
+
+def new_events(state: dict, now: float) -> list[tuple[str, str]]:
+    """Things that happened since the last run, as (id, message)."""
+    events = []
+    out = ct(FREEPBX_CT, "asterisk", "-rx", "core show uptime seconds")
+    up = re.search(r"System uptime: (\d+)", out)
+    if up:
+        started = int(now) - int(up[1])
+        last = state.get("asterisk_started")
+        # Allow for rounding and clock steps.
+        if last is not None and started - last > 2 * MIN:
+            at = time.strftime("%H:%M", time.localtime(started))
+            events.append((f"asterisk:{started}", f"Asterisk restarted at {at}. Any house phone call then was cut off."))
+        state["asterisk_started"] = started
+
+    # Overlap the last run: a call is judged only once it has ended.
+    since = int(state.get("last_run", now - 10 * MIN)) - 2 * 3600
+    journal = ct(
+        PHONEHOME_CT, "journalctl", "-u", "phonehome-bridge", "--since", f"@{since}", "--no-pager", "-o", "cat"
+    )
+    known = state.get("events", {})
+    for call in silent_calls(journal):
+        if f"silent:{call}" in known:
+            continue
+        exts = ct(
+            PHONEHOME_CT, "sqlite3", "-readonly", DB,
+            "SELECT group_concat(a.sip_extension, ' and ') FROM call_logs c JOIN ata_devices a "
+            f"ON a.line_id IN (c.from_line_id, c.to_line_id) WHERE c.id='{call}'",
+        ).strip()
+        events.append((f"silent:{call}", f"A call with house phone {exts or '(unknown)'} had no audio from it."))
+    return events
+
+
+# --------------------------------------------------------------- alerting ----
+
+
+def decide(state: dict, problems: list[Problem], now: float) -> list[tuple[str, str]]:
+    """Messages due now, as (key, text). mark_sent() records the ones that went out."""
+    open_ = state.setdefault("open", {})
+    due = []
+    for p in problems:
+        entry = open_.setdefault(p.key, {"since": now, "sent": None})
+        entry["text"] = p.text
+        if entry["sent"] is None:
+            if now - entry["since"] >= p.grace:
+                due.append((p.key, p.text))
+        elif now - entry["sent"] >= REMIND:
+            due.append((p.key, f"Still not fixed: {p.text}"))
+    current = {p.key for p in problems}
+    for key in [k for k in open_ if k not in current]:
+        if open_[key]["sent"] is None:
+            del open_[key]
+        else:
+            due.append((key, f"Fixed: {open_[key]['text']}"))
+    return due
+
+
+def mark_sent(state: dict, key: str, problems: list[Problem], now: float) -> None:
+    if any(p.key == key for p in problems):
+        state["open"][key]["sent"] = now
+    else:
+        state["open"].pop(key, None)
+
+
+def send(message: str) -> bool:
+    print(f"ALERT {message}")
+    if not WEBHOOK:
+        return True
+    body = json.dumps({"title": "PhoneHome", "message": message}).encode()
+    req = urllib.request.Request(WEBHOOK, body, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15):
+            return True
+    except OSError as e:
+        # The URL is a secret: never print it.
+        print(f"could not deliver that alert, will retry: {type(e).__name__}", file=sys.stderr)
+        return False
+
+
+def main() -> int:
+    if not PHONEHOME_CT or not FREEPBX_CT:
+        print("PHONEHOME_CT and FREEPBX_CT are required", file=sys.stderr)
+        return 2
+    dry = "--dry-run" in sys.argv[1:]
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    now = time.time()
+    problems: list[Problem] = []
+    for check in CHECKS:
+        name = check.__name__.removeprefix("check_")
+        try:
+            found = check(state)
+        except Exception as e:  # One broken check must not hide the others.
+            text = f"The {name} check itself is failing ({type(e).__name__})."
+            found = [Problem(f"check:{name}", text, 30 * MIN)]
+        problems += found
+        if dry:
+            print(f"{name:14} " + ("; ".join(p.text for p in found) or "ok"))
+    try:
+        events = new_events(state, now)
+    except Exception as e:
+        events = []
+        print(f"could not read new events: {type(e).__name__}", file=sys.stderr)
+    if dry:
+        print(f"{'events':14} " + ("; ".join(text for _, text in events) or "none"))
+        return 1 if problems else 0
+
+    known = state.setdefault("events", {})
+    for key, text in events:
+        if send(text):
+            known[key] = now
+    state["events"] = {k: t for k, t in known.items() if now - t < 7 * DAY}
+    for key, text in decide(state, problems, now):
+        if send(text):
+            mark_sent(state, key, problems, now)
+    state["last_run"] = now
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(STATE)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
