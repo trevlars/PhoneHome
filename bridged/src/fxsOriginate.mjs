@@ -52,3 +52,41 @@ export async function originateFxsPeerWaitPickup(deps) {
   session.bindChannel(dest);
   return (await pickup) || dest;
 }
+
+/**
+ * Adapters refuse calls for 1–2 s after a hangup, and while the handset is off the
+ * hook. Ring again after a refusal, so a quick redial gets through. A phone that
+ * rang and then stopped is never rung again.
+ *
+ * session.ringRetry is true meanwhile. It keeps the refused channel's own end from
+ * closing the call, and a caller's hangup clears it to stop the retries.
+ *
+ * @param {{ closed?: boolean, ringRetry?: boolean, destChannel?: import("ari-client").Channel | null }} session
+ * @param {() => Promise<import("ari-client").Channel>} ring
+ */
+export async function ringWithRetry(session, ring, { attempts = 3, refusedMs = 1000, waitMs = 1000 } = {}) {
+  session.ringRetry = true;
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const startedAt = Date.now();
+      try {
+        if (session.closed) throw new Error("caller hung up before the phone rang");
+        return await ring();
+      } catch (e) {
+        const msg = String(e?.message || e);
+        const refused =
+          Date.now() - startedAt < refusedMs &&
+          /destroyed|hung up before answer|busy|unavailable|congest/i.test(msg);
+        console.warn(`[bridged] originate attempt ${attempt} failed:`, msg);
+        await session.destChannel?.hangup().catch(() => {});
+        session.destChannel = null;
+        if (!refused || attempt === attempts) throw e;
+        if (session.ringRetry) await new Promise((r) => setTimeout(r, waitMs * attempt));
+        if (session.closed || !session.ringRetry) throw e;
+        console.log(`[bridged] originate retry ${attempt + 1}/${attempts}`);
+      }
+    }
+  } finally {
+    session.ringRetry = false;
+  }
+}

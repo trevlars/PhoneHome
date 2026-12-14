@@ -43,7 +43,7 @@ import {
   EXTERNAL_MEDIA_ENCAPSULATION,
   EXTERNAL_MEDIA_TRANSPORT,
 } from "./analogMedia.mjs";
-import { originateFxsPeerWaitPickup } from "./fxsOriginate.mjs";
+import { originateFxsPeerWaitPickup, ringWithRetry } from "./fxsOriginate.mjs";
 import { watchAriLink } from "./ariLink.mjs";
 import { sweepOrphanedExternalMedia } from "./orphanSweep.mjs";
 import {
@@ -489,6 +489,7 @@ async function emitCallHangup(session, reason = "bridge-hangup") {
 
 async function endAtaCallFromSoftphoneHangup(session, reason = "softphone-hangup") {
   if (!session || session.closed) return;
+  session.ringRetry = false;
   const fxs = session.fxsChannel;
   console.log(`[bridged] ${reason} call=${session.callId || "?"} — drop FXS`);
   await finalizeMediaDiagnostics(session, "pre-hangup");
@@ -613,6 +614,8 @@ class CallSession {
     this.ataLifecycleEnded = false;
     /** ARI channel for the FXS caller (ATA→soft). */
     this.fxsChannel = null;
+    /** True while a refused ring may be tried again (ringWithRetry). */
+    this.ringRetry = false;
     /** True after channel.answer() — stops analog ringback before WebRTC SDP. */
     this.fxsAnswered = false;
     /** Bidirectional ExternalMedia RTP armed only after FXS answer (prevents HT801 buzz). */
@@ -2197,40 +2200,9 @@ function originateFxsPeer(client, session, sipExtension, callerId) {
   });
 }
 
-/**
- * HT801 often rejects a new INVITE for ~1–2s after BYE (channel destroyed /
- * busy). Retry a few times so softphone→ATA redial does not instant-fail.
- */
-async function originateSipWithRetry(client, session, sipExtension, callerId) {
-  const attempts = 3;
-  let lastErr;
-  for (let i = 0; i < attempts; i++) {
-    if (session.closed) throw lastErr || new Error("session closed");
-    try {
-      if (i > 0) {
-        const waitMs = 1000 * i;
-        console.log(
-          `[bridged] originate retry ${i + 1}/${attempts} PJSIP/${sipExtension} in ${waitMs}ms`
-        );
-        await new Promise((r) => setTimeout(r, waitMs));
-      }
-      return await originateFxsPeer(client, session, sipExtension, callerId);
-    } catch (e) {
-      lastErr = e;
-      const msg = String(e?.message || e);
-      console.warn(`[bridged] originate attempt ${i + 1} failed:`, msg);
-      if (session.destChannel) {
-        try {
-          await session.destChannel.hangup();
-        } catch {}
-        session.destChannel = null;
-      }
-      if (!/destroyed|hung up before answer|busy|unavailable|congest/i.test(msg)) {
-        throw e;
-      }
-    }
-  }
-  throw lastErr || new Error("ATA originate failed");
+/** Softphone→ATA: ring, and ring again if the adapter refuses at once (quick redial). */
+function originateSipWithRetry(client, session, sipExtension, callerId) {
+  return ringWithRetry(session, () => originateFxsPeer(client, session, sipExtension, callerId));
 }
 
 /**
@@ -3596,6 +3568,10 @@ async function closeSessionsForChannel(client, channelId) {
   const ivr = pendingIvrSay.get(channelId);
   if (ivr) ivr.reject(new Error("ATA hung up during IVR say"));
 
+  const direct = sessions.get(channelId);
+  // The adapter refused this ring. ringWithRetry rings again or ends the call.
+  if (direct?.ringRetry && direct.extChannel?.id !== channelId) return;
+
   const closed = new Set();
   const closeOne = async (session) => {
     if (!session || closed.has(session)) return;
@@ -3604,7 +3580,6 @@ async function closeSessionsForChannel(client, channelId) {
     await session.close(client);
   };
 
-  const direct = sessions.get(channelId);
   if (direct) await closeOne(direct);
   for (const s of sessions.values()) {
     if (

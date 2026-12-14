@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { originateFxsPeerWaitPickup } from "./fxsOriginate.mjs";
+import fs from "node:fs";
+import { originateFxsPeerWaitPickup, ringWithRetry } from "./fxsOriginate.mjs";
 
 /** The bridge's pending map, and an Asterisk whose events can beat its HTTP answer. */
 function setup({ beforeResponse, fail }) {
@@ -64,4 +65,80 @@ test("a normal pickup seconds later works, and every attempt gets its own channe
 test("a failed originate reports its own error", async () => {
   const s = setup({ fail: true });
   await assert.rejects(originateFxsPeerWaitPickup(s.deps), /Allocation failed/);
+});
+
+/** ringWithRetry on a fake clock. `script` says how each attempt goes: [ms until, error or null]. */
+function redial(t, script, session = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const rangAt = [];
+  const ring = () => {
+    rangAt.push(Date.now());
+    const [ms, err] = script[rangAt.length - 1];
+    return new Promise((resolve, reject) =>
+      setTimeout(() => (err ? reject(new Error(err)) : resolve({ id: `ch-${rangAt.length}` })), ms)
+    );
+  };
+  let outcome = null;
+  ringWithRetry(session, ring).then(
+    (ch) => (outcome = ch.id),
+    (e) => (outcome = e.message)
+  );
+  const run = async (ms) => {
+    for (let i = 0; i < ms; i += 10) {
+      t.mock.timers.tick(10);
+      for (let j = 0; j < 8; j++) await Promise.resolve();
+    }
+    return outcome;
+  };
+  return { session, rangAt, run };
+}
+
+const REFUSED = "ATA hung up before answer";
+
+test("an adapter still busy from the last call is rung again until it takes the call", async (t) => {
+  const { session, rangAt, run } = redial(t, [[20, REFUSED], [20, REFUSED], [5000, null]]);
+  assert.equal(await run(3100), null);
+  assert.equal(session.ringRetry, true, "a refused ring must not close the call");
+  assert.equal(rangAt.length, 3);
+  assert.ok(rangAt[1] >= 1000 && rangAt[2] >= 3000, `rang at ${rangAt}`);
+  assert.equal(await run(6000), "ch-3");
+  assert.equal(session.ringRetry, false, "from pickup on, a hangup ends the call");
+});
+
+test("a phone that rang and stopped is not rung again", async (t) => {
+  const { session, rangAt, run } = redial(t, [[14000, REFUSED]]);
+  assert.equal(await run(20000), REFUSED);
+  assert.equal(rangAt.length, 1);
+  assert.equal(session.ringRetry, false);
+});
+
+test("a caller who hangs up between tries stops them", async (t) => {
+  const { session, rangAt, run } = redial(t, [[20, REFUSED]]);
+  await run(500);
+  session.ringRetry = false; // endAtaCallFromSoftphoneHangup
+  assert.equal(await run(5000), REFUSED);
+  assert.equal(rangAt.length, 1);
+});
+
+test("a call that ended before the first ring never rings", async (t) => {
+  const { rangAt, run } = redial(t, [], { closed: true });
+  assert.match(await run(50), /caller hung up before the phone rang/);
+  assert.equal(rangAt.length, 0);
+});
+
+test("a phone left off the hook is reported after three tries", async (t) => {
+  const { rangAt, run } = redial(t, [[20, REFUSED], [20, REFUSED], [20, REFUSED]]);
+  assert.equal(await run(4000), REFUSED);
+  assert.equal(rangAt.length, 3);
+});
+
+test("index.mjs leaves a refused ring to ringWithRetry, and a caller's hangup ends the retries", () => {
+  const source = fs.readFileSync(new URL("./index.mjs", import.meta.url), "utf8");
+  const body = (name) => source.slice(source.indexOf(`async function ${name}(`)).split("\n}\n")[0];
+  const close = body("closeSessionsForChannel");
+  const guard = close.indexOf("if (direct?.ringRetry && direct.extChannel?.id !== channelId) return;");
+  assert.ok(guard > 0 && close.indexOf("session.close(client)") > guard);
+  const hangup = body("endAtaCallFromSoftphoneHangup");
+  const clear = hangup.indexOf("session.ringRetry = false;");
+  assert.ok(clear > 0 && hangup.indexOf("await") > clear, "before anything that waits");
 });
