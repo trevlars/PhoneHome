@@ -185,13 +185,16 @@ Check by hand: `set -a; . /etc/phonehome/freepbx-syncd.env; set +a; phonehome-wa
 
 ## Backups (Proxmox)
 
-The family database, voicemails, line secrets and PBX config live in two containers and nowhere else, so schedule `vzdump` for both. Use a different disk, and keep the archives readable by root only: they hold everything the containers do.
+The family database, voicemails, line secrets and PBX config live in two containers and nowhere else, so schedule `vzdump` for both. Use a different disk, and keep the archives readable by root only: they hold everything the containers do, and `vzdump` writes them world-readable.
 
 ```bash
-pvesh create /cluster/backup --id phonehome-daily --vmid <phonehome-ct>,<freepbx-ct> \
+chmod 700 <backup-storage-path>
+pvesh create /cluster/backup --id phonehome-nightly --vmid <phonehome-ct>,<freepbx-ct> \
   --storage <backup-storage> --schedule '01:30' --mode snapshot --compress zstd \
-  --prune-backups 'keep-daily=4,keep-weekly=3' --repeat-missed 1
+  --tmpdir /var/tmp --prune-backups 'keep-daily=3,keep-weekly=3' --repeat-missed 1
 ```
+
+`--tmpdir` is required with the private folder. Unprivileged containers are read by a process that is not root, which cannot reach temp files inside it, so every backup fails with `exit code 2`. Use it for manual `vzdump` runs to that storage too.
 
 An archive is only a backup once it restores. Extract `kids-landline.db` with its `-wal` file and run `PRAGMA integrity_check` on it.
 
