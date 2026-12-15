@@ -539,29 +539,57 @@ export function createVmIvr(deps) {
     }
     await recordFinished(rec);
 
+    let saved = false;
+    let empty = false;
     try {
       const buf = await ariGetRecordingFile(recName);
       if (!buf || buf.length < 64) {
-        await say(channel, "sorry-short", "No message recorded.");
-        await ariDeleteRecording(recName);
-        return;
+        empty = true;
+      } else {
+        await phFetch("/api/bridge/voicemails", {
+          method: "POST",
+          body: JSON.stringify({
+            fromLineId,
+            toLineId,
+            audioBase64: buf.toString("base64"),
+            audioMime: "audio/wav",
+          }),
+        });
+        saved = true;
+        console.log(`[bridged] no-answer voicemail ${fromLineId}→${toLineId} (${buf.length}b)`);
       }
-      await phFetch("/api/bridge/voicemails", {
-        method: "POST",
-        body: JSON.stringify({
-          fromLineId,
-          toLineId,
-          audioBase64: buf.toString("base64"),
-          audioMime: "audio/wav",
-        }),
-      });
-      await say(channel, "message-saved", "Message saved. Goodbye.");
-      console.log(`[bridged] no-answer voicemail ${fromLineId}→${toLineId} (${buf.length}b)`);
     } catch (e) {
       console.error("[bridged] no-answer voicemail save failed:", e.message || e);
-      await say(channel, "sorry-save", "Sorry. Could not save the message.");
     }
-    await ariDeleteRecording(recName);
+    // PhoneHome keeps the message now. The phone server's copy must not outlive
+    // it, or deleting the message in the app leaves it here. When the save
+    // failed, that copy is the only one, so it stays for recovery.
+    if (saved || empty) await ariDeleteRecording(recName);
+    else {
+      console.error(
+        `[bridged] voicemail ${recName} was not saved; any recording stays on the phone server for recovery`
+      );
+    }
+
+    // Most callers end a message by hanging up. Speaking to an empty line threw,
+    // which skipped the deletion above and was logged as a failed save.
+    if (!(await stillConnected(channel))) return;
+    try {
+      if (saved) await say(channel, "message-saved", "Message saved. Goodbye.");
+      else if (empty) await say(channel, "sorry-short", "No message recorded.");
+      else await say(channel, "sorry-save", "Sorry. Could not save the message.");
+    } catch {}
+  }
+
+  /** False once the caller has hung up. */
+  async function stillConnected(channel) {
+    if (typeof channel?.get !== "function") return true;
+    try {
+      await channel.get();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   return { runVoicemailIvr, runNoAnswerDeposit, registerMediaFile };
