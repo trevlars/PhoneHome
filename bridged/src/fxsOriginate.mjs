@@ -36,7 +36,9 @@ export async function originateFxsPeerWaitPickup(deps) {
   // separate connections, so a phone that answers (or is busy) at once could be
   // reported before originate() returned. That pickup was dropped as "unmatched",
   // and the caller heard ringing until the timeout.
-  const channelId = randomUUID();
+  // 32 hex characters: FreePBX's call-record tables (cdr, cel) cap uniqueid and
+  // linkedid at 32, and a UUID's 36 made every record of these calls fail.
+  const channelId = randomUUID().replaceAll("-", "");
   const pickup = waitForSipLeg(channelId, ringTimeoutMs);
   // originate() may fail first. Its error is the one to report.
   pickup.catch(() => {});

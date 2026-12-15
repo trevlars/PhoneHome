@@ -51,7 +51,7 @@ test("a busy phone reported before originate() returns fails at once, not after 
   await assert.rejects(originateFxsPeerWaitPickup(s.deps), /ATA channel destroyed/);
 });
 
-test("a normal pickup seconds later works, and every attempt gets its own channel id", async () => {
+test("a normal pickup seconds later works, and every attempt gets its own 32-character channel id", async () => {
   const s = setup({});
   for (let i = 0; i < 2; i++) {
     const call = originateFxsPeerWaitPickup(s.deps);
@@ -61,6 +61,9 @@ test("a normal pickup seconds later works, and every attempt gets its own channe
     assert.equal((await call).id, id);
   }
   assert.notEqual(s.requests[0].channelId, s.requests[1].channelId);
+  for (const { channelId } of s.requests) {
+    assert.match(channelId, /^[0-9a-f]{32}$/, "FreePBX's call records hold 32 characters");
+  }
 });
 
 test("a caller who hangs up while the call is being created does not leave the phone ringing", async () => {
