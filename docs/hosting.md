@@ -169,7 +169,7 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | Public IP | remote phones or TURN still use an old address after 30 minutes |
 | Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
 | Cleartext SIP | the rule that keeps UDP 5060 closed to the internet is missing |
-| Media cache | Asterisk has kept played audio, which can include greetings and messages, for over an hour |
+| Media cache | played audio, which can include greetings and messages, is still cached after an hour, or the cleaner is missing |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
 | Backups | no successful `vzdump` of either container in 8 days |

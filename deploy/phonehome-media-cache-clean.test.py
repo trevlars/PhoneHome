@@ -2,7 +2,9 @@
 """Tests for phonehome-media-cache-clean.py."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import subprocess
 import tempfile
@@ -60,6 +62,11 @@ class PlanTest(unittest.TestCase):
 
 class RunTest(unittest.TestCase):
     def setUp(self) -> None:
+        # Its messages would read like a live failure in the deploy log.
+        self.out = io.StringIO()
+        self.quiet = contextlib.ExitStack()
+        self.quiet.enter_context(contextlib.redirect_stdout(self.out))
+        self.quiet.enter_context(contextlib.redirect_stderr(self.out))
         self.tmp = tempfile.TemporaryDirectory()
         cache = Path(self.tmp.name)
         MOD.CACHE_DIR = cache
@@ -90,6 +97,7 @@ class RunTest(unittest.TestCase):
         MOD.asterisk = fake
 
     def tearDown(self) -> None:
+        self.quiet.close()
         self.tmp.cleanup()
 
     def test_deletes_played_audio_and_strays_and_nothing_else(self) -> None:
@@ -103,6 +111,8 @@ class RunTest(unittest.TestCase):
     def test_dry_run_changes_nothing(self) -> None:
         self.assertEqual(MOD.main(["--dry-run"]), 0)
         self.assertEqual(self.commands, ["media cache show all"])
+        # phonehome-watch reads this line.
+        self.assertEqual(self.out.getvalue(), "would delete 1 cached item(s) and 1 unreferenced file(s)\n")
         self.assertTrue(self.played.exists() and self.stray.exists())
 
     def test_an_entry_asterisk_kept_is_a_failure(self) -> None:
