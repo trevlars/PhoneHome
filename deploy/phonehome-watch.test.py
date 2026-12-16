@@ -182,5 +182,15 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual([p.key for p in MOD.check_supervisor({})], ["supervisor"])
 
 
+class MediaCacheTest(unittest.TestCase):
+    def test_alerts_only_when_played_audio_lingers(self) -> None:
+        MOD.ct = lambda *_: ""
+        self.assertEqual(MOD.check_media_cache({}), [])
+        MOD.ct = lambda *_: "/var/cache/asterisk/bucket-74BZj0.wav\n/var/cache/asterisk/bucket-mEE08M.wav\n"
+        problems = MOD.check_media_cache({})
+        self.assertEqual([p.key for p in problems], ["media-cache"])
+        self.assertIn("kept 2 played audio", problems[0].text)
+
+
 if __name__ == "__main__":
     unittest.main()

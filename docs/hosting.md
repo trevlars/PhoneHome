@@ -169,6 +169,7 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | Public IP | remote phones or TURN still use an old address after 30 minutes |
 | Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
 | Cleartext SIP | the rule that keeps UDP 5060 closed to the internet is missing |
+| Media cache | Asterisk has kept played audio, which can include greetings and messages, for over an hour |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
 | Backups | no successful `vzdump` of either container in 8 days |
@@ -182,6 +183,10 @@ PHONEHOME_ALERT_WEBHOOK=http://homeassistant.lan:8123/api/webhook/<long random i
 ```
 
 Check by hand: `set -a; . /etc/phonehome/freepbx-syncd.env; set +a; phonehome-watch --dry-run`
+
+## Asterisk's media cache (FreePBX)
+
+Asterisk keeps a copy of everything it plays from the bridge: prompts, personal greetings, and messages played on a house phone. `phonehome-media-cache-clean.timer` runs in the FreePBX container every 5 minutes and deletes each copy 10 to 15 minutes after it played, through Asterisk's own `media cache delete`. `deploy/proxmox-rsync.sh` installs and starts it. Without it, Asterisk keeps every file indefinitely, and deleting a message in PhoneHome does not reach the copy. Check by hand in the FreePBX container: `phonehome-media-cache-clean --dry-run`.
 
 ## Backups (Proxmox)
 
