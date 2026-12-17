@@ -182,5 +182,21 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual([p.key for p in MOD.check_supervisor({})], ["supervisor"])
 
 
+class MediaCacheTest(unittest.TestCase):
+    def test_lingering_media_reads_the_cleaners_dry_run(self) -> None:
+        self.assertEqual(MOD.lingering_media("would delete 2 cached item(s) and 1 unreferenced file(s)\n"), 3)
+        self.assertEqual(MOD.lingering_media("would delete 0 cached item(s) and 0 unreferenced file(s)\n"), 0)
+        with self.assertRaises(ValueError):
+            MOD.lingering_media("phonehome-media-cache-clean: Asterisk did not answer")
+
+    def test_alerts_only_when_played_audio_lingers(self) -> None:
+        MOD.ct = lambda *_: "would delete 0 cached item(s) and 0 unreferenced file(s)\n"
+        self.assertEqual(MOD.check_media_cache({}), [])
+        MOD.ct = lambda *_: "would delete 2 cached item(s) and 0 unreferenced file(s)\n"
+        problems = MOD.check_media_cache({})
+        self.assertEqual([p.key for p in problems], ["media-cache"])
+        self.assertIn("kept 2 played audio", problems[0].text)
+
+
 if __name__ == "__main__":
     unittest.main()

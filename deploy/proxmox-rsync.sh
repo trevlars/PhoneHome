@@ -178,6 +178,9 @@ phonehome-watch.py|pve|/usr/local/sbin/phonehome-watch|755
 phonehome-watch.service|pve|/etc/systemd/system/phonehome-watch.service|644
 phonehome-watch.timer|pve|/etc/systemd/system/phonehome-watch.timer|644
 phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
+phonehome-media-cache-clean.py|freepbx|/usr/local/sbin/phonehome-media-cache-clean|755
+phonehome-media-cache-clean.service|freepbx|/etc/systemd/system/phonehome-media-cache-clean.service|644
+phonehome-media-cache-clean.timer|freepbx|/etc/systemd/system/phonehome-media-cache-clean.timer|644
 HELPERS
   FREEPBX_HELPERS="${FREEPBX_HELPERS%$'\n'}"
   echo "FreePBX files to push: $(list_or_none "$FREEPBX_PUSHES" 2). Asterisk reload: $FREEPBX_RELOAD."
@@ -254,6 +257,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
   fi
 
   SYNCD_RESTART=0
+  CACHE_CLEAN=0
   if [[ -n "$FREEPBX_HELPERS" ]]; then
     echo "==> FreePBX helpers"
     while IFS=$'\t' read -r src where dest mode; do
@@ -263,6 +267,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
         if [[ "$src" == phonehome-freepbx-syncd.* ]]; then SYNCD_RESTART=1; fi
       else
         ssh -n "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-helper.$src $dest --perms 0$mode && rm -f /tmp/phonehome-helper.$src"
+        if [[ "$src" == phonehome-media-cache-clean.* ]]; then CACHE_CLEAN=1; fi
       fi
       echo "installed $src -> $where:$dest"
     done <<<"$FREEPBX_HELPERS"
@@ -337,6 +342,16 @@ SYNC
   # Alerts the host when calls, phones, backups or disks break (docs/hosting.md).
   ssh -n "$PVE" "systemctl daemon-reload && systemctl enable --now phonehome-watch.timer >/dev/null 2>&1 || true"
   echo "phonehome-watch.timer: $(ssh -n "$PVE" "systemctl is-active phonehome-watch.timer" || true)"
+  # Asterisk keeps a copy of every prompt, greeting and message it plays. This
+  # deletes them 10-15 minutes later (docs/privacy-security.md). A new or changed
+  # cleaner runs at once, which also removes everything kept before it.
+  if [[ "$CACHE_CLEAN" == 1 ]]; then
+    ssh -n "$PVE" "pct exec $FREEPBX_CT -- sh -c 'systemctl daemon-reload && systemctl enable phonehome-media-cache-clean.timer >/dev/null 2>&1 && systemctl restart phonehome-media-cache-clean.timer && systemctl start phonehome-media-cache-clean.service'" \
+      || echo "WARN: phonehome-media-cache-clean failed (journalctl -u phonehome-media-cache-clean in CT $FREEPBX_CT)" >&2
+  else
+    ssh -n "$PVE" "pct exec $FREEPBX_CT -- systemctl enable --now phonehome-media-cache-clean.timer >/dev/null 2>&1 || true"
+  fi
+  echo "phonehome-media-cache-clean.timer: $(ssh -n "$PVE" "pct exec $FREEPBX_CT -- systemctl is-active phonehome-media-cache-clean.timer" || true)"
 
   if [[ -n "$FREEPBX_PUSHES" ]]; then
     echo "==> FreePBX CT $FREEPBX_CT overlay: $(list_or_none "$FREEPBX_PUSHES" 2) (reload: $FREEPBX_RELOAD)"

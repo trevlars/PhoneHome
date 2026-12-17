@@ -49,6 +49,9 @@ CERT_DAYS = 14
 BACKUP_DAYS = 8
 # Five seconds of audio sent to the house phone. Shorter calls prove nothing.
 SILENT_MIN_PACKETS = 250
+# phonehome-media-cache-clean deletes played audio after 10-15 minutes.
+MEDIA_CACHE_MIN = 60
+CACHE_CLEANER = "/usr/local/sbin/phonehome-media-cache-clean"
 
 
 class Problem:
@@ -132,6 +135,14 @@ def backup_ok(log: str, ctid: str) -> bool:
     return f"Finished Backup of VM {ctid}" in log and "ERROR:" not in log
 
 
+def lingering_media(dry_run: str) -> int:
+    """Cached audio the cleaner would delete, from its --dry-run line."""
+    m = re.search(r"would delete (\d+) cached item\(s\) and (\d+) unreferenced file\(s\)", dry_run)
+    if not m:
+        raise ValueError("unexpected phonehome-media-cache-clean output")
+    return int(m[1]) + int(m[2])
+
+
 def full_pools(lvs: str, limit: int = DISK_PCT) -> list[tuple[str, int]]:
     """Thin pools above the limit, from `lvs --noheadings -o vg_name,lv_name,data_percent`."""
     out = []
@@ -202,6 +213,22 @@ def check_cleartext_sip(_state: dict) -> list[Problem]:
         "Run phonehome-sip-lanonly.sh in the FreePBX container."
     )
     return [Problem("cleartext-sip", text)]
+
+
+def check_media_cache(_state: dict) -> list[Problem]:
+    """Asterisk's copies of greetings and messages go soon after they play (docs/privacy-security.md).
+
+    Asks the cleaner what it would delete, so both agree on what is PhoneHome's,
+    and a missing or broken cleaner fails this check.
+    """
+    count = lingering_media(ct(FREEPBX_CT, CACHE_CLEANER, "--dry-run", "--older-than", str(MEDIA_CACHE_MIN)))
+    if not count:
+        return []
+    text = (
+        f"Asterisk has kept {count} played audio file(s) for over an hour, which can include greetings "
+        "and messages. Check phonehome-media-cache-clean.timer in the FreePBX container."
+    )
+    return [Problem("media-cache", text, 30 * MIN)]
 
 
 def check_rtp(_state: dict) -> list[Problem]:
@@ -306,6 +333,7 @@ CHECKS = (
     check_bridge,
     check_supervisor,
     check_cleartext_sip,
+    check_media_cache,
     check_rtp,
     check_phones,
     check_media_address,

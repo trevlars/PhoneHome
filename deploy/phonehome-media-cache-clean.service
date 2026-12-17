@@ -1,0 +1,8 @@
+[Unit]
+Description=PhoneHome: delete Asterisk's cached copies of played prompts, greetings and messages
+After=freepbx.service asterisk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/phonehome-media-cache-clean
+Nice=10
