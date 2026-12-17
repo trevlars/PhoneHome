@@ -169,6 +169,9 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | Public IP | remote phones or TURN still use an old address after 30 minutes |
 | Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
 | Cleartext SIP | the rule that keeps UDP 5060 closed to the internet is missing |
+| TURN relay | coturn stops answering on UDP or TCP 3478, or its password differs from the one the server hands out |
+| TURN limit | coturn turned a request away because `user-quota` relays were already open |
+| Crashes | the hub or bridge crashed and restarted, which cuts off calls in progress but takes only seconds |
 | Media cache | played audio, which can include greetings and messages, is still cached after an hour, or the cleaner is missing |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
@@ -183,6 +186,25 @@ PHONEHOME_ALERT_WEBHOOK=http://homeassistant.lan:8123/api/webhook/<long random i
 ```
 
 Check by hand: `set -a; . /etc/phonehome/freepbx-syncd.env; set +a; phonehome-watch --dry-run`
+
+### Proxmox's own alerts
+
+Proxmox sends its alerts, such as a failed backup or a disk that `smartd` reports as failing, as email to root. From a home internet connection that email usually never arrives: Gmail and others reject mail sent directly from residential addresses. Send them to the same Home Assistant instead, with a webhook target (Proxmox VE 8.3 or later) and a separate local-only webhook automation:
+
+```bash
+HOOK=<long random id of a second Home Assistant webhook automation>
+b64() { printf %s "$1" | base64 | tr -d '\n'; }
+pvesh create /cluster/notifications/endpoints/webhook --name phone-alerts --method post \
+  --url 'http://homeassistant.lan:8123/api/webhook/{{ secrets.webhook }}' \
+  --header "name=Content-Type,value=$(b64 application/json)" \
+  --body "$(b64 '{"title": "{{ escape title }}", "message": "{{ escape message }}"}')" \
+  --secret "name=webhook,value=$(b64 "$HOOK")"
+# smartd's forwarded mail has severity "unknown".
+pvesh create /cluster/notifications/matchers --name send-to-phone --target phone-alerts \
+  --match-severity warning,error,unknown
+```
+
+If the email route cannot deliver, disable `default-matcher`. Otherwise each nightly backup report bounces and comes back as another alert. Backup reports can run to several kilobytes, so the automation should shorten the message before it sends a phone notification. Check the whole path with `echo test | mail -s "Test: host alerts" root`.
 
 ## Asterisk's media cache (FreePBX)
 
@@ -248,7 +270,10 @@ Use the hostname in `TURN_URLS` (`turn:mothership.example:3478`), not the public
 no-cli
 no-tcp-relay
 no-multicast-peers
+# One login is shared by every app, and a call uses up to about 6 relays.
+# phonehome-watch reports it when this limit turns a request away.
 user-quota=12
+# Leave out `verbose`: it logs every client's address many times per call.
 # Deny every private range, then allow the bridge (.106) and coturn itself (.31).
 denied-peer-ip=10.0.0.0-10.255.255.255
 denied-peer-ip=172.16.0.0-172.31.255.255

@@ -20,12 +20,15 @@ then /etc/phonehome/watch.env (written by hand):
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import time
@@ -52,6 +55,19 @@ SILENT_MIN_PACKETS = 250
 # phonehome-media-cache-clean deletes played audio after 10-15 minutes.
 MEDIA_CACHE_MIN = 60
 CACHE_CLEANER = "/usr/local/sbin/phonehome-media-cache-clean"
+# coturn on this host relays calls for phones outside the home (docs/hosting.md).
+TURN_CONF = Path("/etc/turnserver.conf")
+STUN_COOKIE = 0x2112A442
+# What a crash means for calls, per service.
+SERVICES = {
+    "kids-landline": ("The PhoneHome server", "Calls in progress then were likely cut off."),
+    "phonehome-bridge": ("The bridge", "House phone calls in progress then were likely cut off."),
+}
+# The bridge exits by design when it cannot reach Asterisk; the Asterisk and
+# bridge checks report that.
+DEPENDENCY_EXIT = re.compile(
+    r"Asterisk did not come back|\[bridged\] fatal .*(ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ETIMEDOUT)"
+)
 
 
 class Problem:
@@ -141,6 +157,85 @@ def lingering_media(dry_run: str) -> int:
     if not m:
         raise ValueError("unexpected phonehome-media-cache-clean output")
     return int(m[1]) + int(m[2])
+
+
+def turn_settings(conf: str) -> dict:
+    """Port, realm, quota and static users from turnserver.conf."""
+    port = re.search(r"^listening-port=(\d+)", conf, re.M)
+    realm = re.search(r"^realm=(\S+)", conf, re.M)
+    quota = re.search(r"^user-quota=(\d+)", conf, re.M)
+    return {
+        "port": int(port[1]) if port else 3478,
+        "realm": realm[1] if realm else "",
+        "quota": int(quota[1]) if quota else None,
+        "users": dict(re.findall(r"^user=([^:\s]+):(\S+)", conf, re.M)),
+        "rest_api": bool(re.search(r"^use-auth-secret\b", conf, re.M)),
+    }
+
+
+def turn_login_matches(settings: dict, username: str, password: str) -> bool:
+    """Whether coturn accepts this login. A 0x value is the MD5 key of user:realm:password."""
+    secret = settings["users"].get(username)
+    if secret is None:
+        return False
+    if secret.lower().startswith("0x"):
+        key = hashlib.md5(f"{username}:{settings['realm']}:{password}".encode()).hexdigest()
+        return hmac.compare_digest(key, secret[2:].lower())
+    return hmac.compare_digest(secret.encode(), password.encode())
+
+
+def stun_answered(data: bytes, tx: bytes) -> bool:
+    """A STUN response (success or error) to the request with this transaction id."""
+    return len(data) >= 20 and data[0] & 0xC0 == 0 and data[4:8] == struct.pack("!I", STUN_COOKIE) and data[8:20] == tx
+
+
+def stun_probe(host: str, port: int, proto: str, timeout: float = 2.0) -> bool:
+    """Send a STUN binding request; True when the server answers it."""
+    tx = os.urandom(12)
+    request = struct.pack("!HHI12s", 0x0001, 0, STUN_COOKIE, tx)
+    try:
+        if proto == "tcp":
+            with socket.create_connection((host, port), timeout=timeout) as s:
+                s.sendall(request)
+                return stun_answered(s.recv(2048), tx)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout)
+            for _ in range(3):  # a lost datagram is not an outage
+                s.sendto(request, (host, port))
+                try:
+                    if stun_answered(s.recvfrom(2048)[0], tx):
+                        return True
+                except socket.timeout:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+def crashes(journal: str) -> dict[str, list[int]]:
+    """Unexpected stops of the hub and bridge, from `journalctl -o short-unix`, as {service: [times]}."""
+    found: dict[str, list[int]] = {}
+    last_bridge = ""
+    for line in journal.splitlines():
+        m = re.match(r"^(\d+)(?:\.\d+)? \S+ \S+?: (.*)$", line)
+        if not m:
+            continue
+        at, text = int(m[1]), m[2]
+        if text.startswith("[bridged]"):
+            last_bridge = text
+            continue
+        failed = re.match(r"^([\w-]+)\.service: Failed with result", text)
+        if not failed or failed[1] not in SERVICES:
+            continue
+        if failed[1] == "phonehome-bridge" and DEPENDENCY_EXIT.search(last_bridge):
+            continue
+        found.setdefault(failed[1], []).append(at)
+    return found
+
+
+def turn_refusals(journal: str) -> list[int]:
+    """Times coturn turned a request away for the user quota (STUN error 486)."""
+    return [int(m[1]) for m in re.finditer(r"^(\d+)(?:\.\d+)? .*error 486", journal, re.M)]
 
 
 def full_pools(lvs: str, limit: int = DISK_PCT) -> list[tuple[str, int]]:
@@ -272,8 +367,7 @@ def check_media_address(_state: dict) -> list[Problem]:
     if stale:
         text = f"House phones {', '.join(stale)} still use the old public address, so their calls are silent."
         problems.append(Problem("media-address", text, 30 * MIN))
-    turn = Path("/etc/turnserver.conf")
-    external = re.search(r"^external-ip=([\d.]+)", turn.read_text(), re.M) if turn.exists() else None
+    external = re.search(r"^external-ip=([\d.]+)", TURN_CONF.read_text(), re.M) if TURN_CONF.exists() else None
     if external and external[1] != public[0]:
         text = "The TURN relay still advertises the old public address. Update external-ip and restart coturn."
         problems.append(Problem("turn-address", text, 30 * MIN))
@@ -293,6 +387,42 @@ def cert_problem(name: str, host: str, port: int, connect_to: str | None = None)
     if days >= CERT_DAYS:
         return []
     return [Problem(f"cert:{name}", f"The {name} certificate expires in {days} days and has not renewed.")]
+
+
+def hub_environment() -> dict[str, str]:
+    """The running hub's environment. It holds secrets: never print it."""
+    raw = ct(
+        PHONEHOME_CT,
+        "sh",
+        "-c",
+        'pid=$(systemctl show -p MainPID --value kids-landline); [ "${pid:-0}" -gt 0 ] && cat /proc/$pid/environ || true',
+    )
+    return dict(item.split("=", 1) for item in raw.split("\0") if "=" in item)
+
+
+def check_turn(_state: dict) -> list[Problem]:
+    """Phones outside the home, such as on cellular, connect calls through coturn."""
+    if not TURN_CONF.exists():
+        return []
+    settings = turn_settings(TURN_CONF.read_text())
+    down = [proto.upper() for proto in ("udp", "tcp") if not stun_probe("127.0.0.1", settings["port"], proto)]
+    if down:
+        text = (
+            f"The TURN relay (coturn) does not answer over {' or '.join(down)}. "
+            "Phones outside the home, such as on cellular, cannot connect calls."
+        )
+        return [Problem("turn", text, 10 * MIN)]
+    env = hub_environment()
+    user, password = env.get("TURN_USERNAME", ""), env.get("TURN_CREDENTIAL", "")
+    if settings["rest_api"] or not (env.get("TURN_URLS") and user and password):
+        return []
+    if turn_login_matches(settings, user, password):
+        return []
+    text = (
+        "The PhoneHome server's TURN login does not match coturn's (/etc/turnserver.conf). "
+        "Phones outside the home cannot connect calls."
+    )
+    return [Problem("turn-login", text, 10 * MIN)]
 
 
 def check_sip_cert(_state: dict) -> list[Problem]:
@@ -334,6 +464,7 @@ CHECKS = (
     check_supervisor,
     check_cleartext_sip,
     check_media_cache,
+    check_turn,
     check_rtp,
     check_phones,
     check_media_address,
@@ -343,26 +474,30 @@ CHECKS = (
 )
 
 
-def new_events(state: dict, now: float) -> list[tuple[str, str]]:
-    """Things that happened since the last run, as (id, message)."""
-    events = []
+def asterisk_restarts(state: dict, now: float) -> list[tuple[str, str]]:
     out = ct(FREEPBX_CT, "asterisk", "-rx", "core show uptime seconds")
     up = re.search(r"System uptime: (\d+)", out)
-    if up:
-        started = int(now) - int(up[1])
-        last = state.get("asterisk_started")
-        # Allow for rounding and clock steps.
-        if last is not None and started - last > 2 * MIN:
-            at = time.strftime("%H:%M", time.localtime(started))
-            events.append((f"asterisk:{started}", f"Asterisk restarted at {at}. Any house phone call then was cut off."))
-        state["asterisk_started"] = started
+    if not up:
+        return []
+    events = []
+    started = int(now) - int(up[1])
+    last = state.get("asterisk_started")
+    # Allow for rounding and clock steps.
+    if last is not None and started - last > 2 * MIN:
+        at = time.strftime("%H:%M", time.localtime(started))
+        events.append((f"asterisk:{started}", f"Asterisk restarted at {at}. Any house phone call then was cut off."))
+    state["asterisk_started"] = started
+    return events
 
+
+def silent_call_events(state: dict, now: float) -> list[tuple[str, str]]:
     # Overlap the last run: a call is judged only once it has ended.
     since = int(state.get("last_run", now - 10 * MIN)) - 2 * 3600
     journal = ct(
         PHONEHOME_CT, "journalctl", "-u", "phonehome-bridge", "--since", f"@{since}", "--no-pager", "-o", "cat"
     )
     known = state.get("events", {})
+    events = []
     for call, side in silent_calls(journal).items():
         if f"silent:{call}" in known:
             continue
@@ -373,6 +508,57 @@ def new_events(state: dict, now: float) -> list[tuple[str, str]]:
         ).strip()
         text = f"A call with house phone {exts or '(unknown)'} had no audio from the {side}."
         events.append((f"silent:{call}", text))
+    return events
+
+
+def crash_events(state: dict, now: float) -> list[tuple[str, str]]:
+    """A crash and restart takes seconds, so the health checks never see it."""
+    since = int(state.get("last_run", now - 10 * MIN)) - MIN
+    journal = ct(
+        PHONEHOME_CT, "journalctl", "-u", "kids-landline", "-u", "phonehome-bridge",
+        "--since", f"@{since}", "--no-pager", "-o", "short-unix",
+    )
+    known = state.get("events", {})
+    events = []
+    for service, times in crashes(journal).items():
+        key = f"crash:{service}:{times[0]}"
+        if key in known:
+            continue
+        name, effect = SERVICES[service]
+        count = f" ({len(times)} times)" if len(times) > 1 else ""
+        at = time.strftime("%H:%M", time.localtime(times[0]))
+        events.append((key, f"{name} crashed at {at} and was restarted{count}. {effect}"))
+    return events
+
+
+def turn_quota_events(state: dict, now: float) -> list[tuple[str, str]]:
+    if not TURN_CONF.exists():
+        return []
+    since = int(state.get("last_run", now - 10 * MIN)) - MIN
+    times = turn_refusals(run("journalctl", "-u", "coturn", "--since", f"@{since}", "--no-pager", "-o", "short-unix"))
+    if not times or f"turn-quota:{times[0]}" in state.get("events", {}):
+        return []
+    quota = turn_settings(TURN_CONF.read_text())["quota"]
+    at = time.strftime("%H:%M", time.localtime(times[0]))
+    text = (
+        f"The TURN relay turned away {len(times)} request(s) at {at}: the shared TURN login already had "
+        f"{quota or 'its limit of'} relays open (user-quota in /etc/turnserver.conf). "
+        "Calls from outside the home can fail while that lasts."
+    )
+    return [(f"turn-quota:{times[0]}", text)]
+
+
+EVENT_SOURCES = (asterisk_restarts, silent_call_events, crash_events, turn_quota_events)
+
+
+def new_events(state: dict, now: float) -> list[tuple[str, str]]:
+    """Things that happened since the last run, as (id, message)."""
+    events = []
+    for source in EVENT_SOURCES:
+        try:
+            events += source(state, now)
+        except Exception as e:  # One unreadable source must not hide the others.
+            print(f"could not read {source.__name__}: {type(e).__name__}", file=sys.stderr)
     return events
 
 

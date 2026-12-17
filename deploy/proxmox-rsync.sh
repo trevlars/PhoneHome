@@ -71,22 +71,41 @@ freepbx_call_legs() {
   grep -c '^PJSIP/' <<<"$out" || true
 }
 
+# Calls PhoneHome has open, ringing or answered. App-to-app calls never reach
+# Asterisk, and an app call to a house phone rings here before Asterisk has a leg.
+# Rows older than 3 hours are left over from a crash, not calls. A CT without the
+# database (first install) or without sqlite3 has none to protect.
+hub_open_calls() {
+  local out
+  out="$(ssh "$PVE" "pct exec $CTID -- sh -s" <<'EOS' 2>/dev/null
+db=/var/lib/kids-landline/kids-landline.db
+if [ ! -f "$db" ] || ! command -v sqlite3 >/dev/null 2>&1; then echo 0; exit 0; fi
+sqlite3 -readonly "$db" "SELECT COUNT(*) FROM call_logs WHERE ended_at IS NULL AND julianday(started_at) > julianday('now', '-3 hours')"
+EOS
+)" || {
+    echo unknown
+    return 0
+  }
+  [[ "$out" =~ ^[0-9]+$ ]] && echo "$out" || echo unknown
+}
+
 # Restarting kids-landline/phonehome-bridge or reloading FreePBX drops live family calls.
 wait_for_no_calls() {
-  local action="$1" limit="${PHONEHOME_DEPLOY_WAIT_SECS:-300}" waited=0 active
+  local action="$1" limit="${PHONEHOME_DEPLOY_WAIT_SECS:-300}" waited=0 active open
   if [[ "${PHONEHOME_DEPLOY_FORCE:-0}" == "1" ]]; then
     echo "PHONEHOME_DEPLOY_FORCE=1: not checking for live calls before $action"
     return 0
   fi
   while :; do
     active="$(freepbx_call_legs)"
-    [[ "$active" == "0" ]] && return 0
+    open="$(hub_open_calls)"
+    [[ "$active" == "0" && "$open" == "0" ]] && return 0
     if (( waited >= limit )); then
-      echo "Refusing to $action: FreePBX CT $FREEPBX_CT reports ${active} SIP call leg(s) after ${waited}s." >&2
+      echo "Refusing to $action: ${active} SIP call leg(s) on FreePBX CT $FREEPBX_CT and ${open} open call(s) in PhoneHome after ${waited}s." >&2
       echo "Retry when the lines are idle. PHONEHOME_DEPLOY_FORCE=1 drops live calls; only with Cameron's OK." >&2
       exit 1
     fi
-    echo "Waiting for live calls to end before $action (${active} SIP call leg(s), ${waited}s/${limit}s)"
+    echo "Waiting for live calls to end before $action (${active} SIP call leg(s), ${open} open in PhoneHome, ${waited}s/${limit}s)"
     sleep 10
     waited=$((waited + 10))
   done
