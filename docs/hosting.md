@@ -187,6 +187,25 @@ PHONEHOME_ALERT_WEBHOOK=http://homeassistant.lan:8123/api/webhook/<long random i
 
 Check by hand: `set -a; . /etc/phonehome/freepbx-syncd.env; set +a; phonehome-watch --dry-run`
 
+### Proxmox's own alerts
+
+Proxmox sends its alerts, such as a failed backup or a disk that `smartd` reports as failing, as email to root. From a home internet connection that email usually never arrives: Gmail and others reject mail sent directly from residential addresses. Send them to the same Home Assistant instead, with a webhook target (Proxmox VE 8.3 or later) and a separate local-only webhook automation:
+
+```bash
+HOOK=<long random id of a second Home Assistant webhook automation>
+b64() { printf %s "$1" | base64 | tr -d '\n'; }
+pvesh create /cluster/notifications/endpoints/webhook --name phone-alerts --method post \
+  --url 'http://homeassistant.lan:8123/api/webhook/{{ secrets.webhook }}' \
+  --header "name=Content-Type,value=$(b64 application/json)" \
+  --body "$(b64 '{"title": "{{ escape title }}", "message": "{{ escape message }}"}')" \
+  --secret "name=webhook,value=$(b64 "$HOOK")"
+# smartd's forwarded mail has severity "unknown".
+pvesh create /cluster/notifications/matchers --name send-to-phone --target phone-alerts \
+  --match-severity warning,error,unknown
+```
+
+If the email route cannot deliver, disable `default-matcher`. Otherwise each nightly backup report bounces and comes back as another alert. Backup reports can run to several kilobytes, so the automation should shorten the message before it sends a phone notification. Check the whole path with `echo test | mail -s "Test: host alerts" root`.
+
 ## Asterisk's media cache (FreePBX)
 
 Asterisk keeps a copy of everything it plays from the bridge: prompts, personal greetings, and messages played on a house phone. `phonehome-media-cache-clean.timer` runs in the FreePBX container every 5 minutes and deletes each copy 10 to 15 minutes after it played, through Asterisk's own `media cache delete`. `deploy/proxmox-rsync.sh` installs and starts it. Without it, Asterisk keeps every file indefinitely, and deleting a message in PhoneHome does not reach the copy. Check by hand in the FreePBX container: `phonehome-media-cache-clean --dry-run`.
