@@ -172,6 +172,7 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | TURN relay | coturn stops answering on UDP or TCP 3478, or its password differs from the one the server hands out |
 | TURN limit | coturn turned a request away because `user-quota` relays were already open |
 | Crashes | the hub or bridge crashed and restarted, which cuts off calls in progress but takes only seconds |
+| Database copies | copies of the family database have sat next to it for over 14 days |
 | Media cache | played audio, which can include greetings and messages, is still cached after an hour, or the cleaner is missing |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
@@ -224,6 +225,8 @@ pvesh create /cluster/backup --id phonehome-nightly --vmid <phonehome-ct>,<freep
 `--tmpdir` is required with the private folder. Unprivileged containers are read by a process that is not root, which cannot reach temp files inside it, so every backup fails with `exit code 2`. Use it for manual `vzdump` runs to that storage too.
 
 An archive is only a backup once it restores. Extract `kids-landline.db` with its `-wal` file and run `PRAGMA integrity_check` on it.
+
+Before a risky manual change to the database, a copy is fine, but delete it once the change is confirmed. A copy keeps what families delete afterwards (`docs/privacy-security.md`), and the nightly archives already cover recovery. In Dec 2026, 21 such copies from August and September were found and deleted. `phonehome-watch` reports copies left next to the database for over 14 days.
 
 ## Docker alternative
 

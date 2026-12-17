@@ -55,6 +55,8 @@ SILENT_MIN_PACKETS = 250
 # phonehome-media-cache-clean deletes played audio after 10-15 minutes.
 MEDIA_CACHE_MIN = 60
 CACHE_CLEANER = "/usr/local/sbin/phonehome-media-cache-clean"
+# Hand-made copies of the family database keep what families delete (docs/privacy-security.md).
+DB_COPY_DAYS = 14
 # coturn on this host relays calls for phones outside the home (docs/hosting.md).
 TURN_CONF = Path("/etc/turnserver.conf")
 STUN_COOKIE = 0x2112A442
@@ -157,6 +159,13 @@ def lingering_media(dry_run: str) -> int:
     if not m:
         raise ValueError("unexpected phonehome-media-cache-clean output")
     return int(m[1]) + int(m[2])
+
+
+def db_copies(names: str) -> list[str]:
+    """Files named like the family database that are not the database itself."""
+    base = Path(DB).name
+    live = {base, f"{base}-wal", f"{base}-shm", f"{base}-journal"}
+    return [n for n in names.split() if n.startswith(base) and n not in live]
 
 
 def turn_settings(conf: str) -> dict:
@@ -326,6 +335,27 @@ def check_media_cache(_state: dict) -> list[Problem]:
     return [Problem("media-cache", text, 30 * MIN)]
 
 
+def check_db_copies(_state: dict) -> list[Problem]:
+    """Copies made before manual data fixes keep what families have deleted since.
+
+    The message gives a count only: such file names often name people, and
+    alerts pass through push services.
+    """
+    names = ct(
+        PHONEHOME_CT, "find", str(Path(DB).parent), "-maxdepth", "1", "-type", "f",
+        "-mtime", f"+{DB_COPY_DAYS - 1}", "-printf", "%f\\n",
+    )
+    copies = db_copies(names)
+    if not copies:
+        return []
+    which = f"{len(copies)} copies of the family database have" if len(copies) > 1 else "A copy of the family database has"
+    text = (
+        f"{which} sat next to it on the PhoneHome server for over {DB_COPY_DAYS} days. They keep data that "
+        "families have deleted since. Delete them; the nightly backups cover recovery."
+    )
+    return [Problem("db-copies", text)]
+
+
 def check_rtp(_state: dict) -> list[Problem]:
     live = rtp_range(ct(FREEPBX_CT, "asterisk", "-rx", "rtp show settings"))
     if live == RTP_RANGE:
@@ -465,6 +495,7 @@ CHECKS = (
     check_cleartext_sip,
     check_media_cache,
     check_turn,
+    check_db_copies,
     check_rtp,
     check_phones,
     check_media_address,

@@ -390,5 +390,31 @@ class EventSourcesTest(unittest.TestCase):
         self.assertEqual(MOD.turn_refusals(journal), [1797250000, 1797250003])
 
 
+class DbCopiesTest(unittest.TestCase):
+    def test_only_copies_count_never_the_live_database(self) -> None:
+        names = (
+            "kids-landline.db\nkids-landline.db-wal\nkids-landline.db-shm\nkids-landline.db-journal\n"
+            "kids-landline.db.bak-delmom-20260925014136\nkids-landline.db.predeploy-20261208\n"
+            "bridge.env.bak-20261214\nhost-license.json\n"
+        )
+        self.assertEqual(
+            MOD.db_copies(names),
+            ["kids-landline.db.bak-delmom-20260925014136", "kids-landline.db.predeploy-20261208"],
+        )
+
+    def test_alert_counts_copies_without_naming_anyone(self) -> None:
+        saved = MOD.ct
+        self.addCleanup(lambda: setattr(MOD, "ct", saved))
+        MOD.ct = lambda *_: "kids-landline.db\n"
+        self.assertEqual(MOD.check_db_copies({}), [])
+        MOD.ct = lambda *_: "kids-landline.db.bak-tyler-cleanup-20260830063618\nkids-landline.db.bak-delmom-x\n"
+        problems = MOD.check_db_copies({})
+        self.assertEqual([p.key for p in problems], ["db-copies"])
+        self.assertTrue(problems[0].text.startswith("2 copies of the family database"))
+        self.assertNotRegex(problems[0].text, "tyler|delmom|bak-")
+        MOD.ct = lambda *_: "kids-landline.db.predeploy-20261208\n"
+        self.assertTrue(MOD.check_db_copies({})[0].text.startswith("A copy of the family database has sat"))
+
+
 if __name__ == "__main__":
     unittest.main()
