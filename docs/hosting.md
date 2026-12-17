@@ -169,6 +169,9 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | Public IP | remote phones or TURN still use an old address after 30 minutes |
 | Asterisk | it restarted, or its crash supervisor (`safe_asterisk`) is gone |
 | Cleartext SIP | the rule that keeps UDP 5060 closed to the internet is missing |
+| TURN relay | coturn stops answering on UDP or TCP 3478, or its password differs from the one the server hands out |
+| TURN limit | coturn turned a request away because `user-quota` relays were already open |
+| Crashes | the hub or bridge crashed and restarted, which cuts off calls in progress but takes only seconds |
 | Media cache | played audio, which can include greetings and messages, is still cached after an hour, or the cleaner is missing |
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
@@ -248,7 +251,10 @@ Use the hostname in `TURN_URLS` (`turn:mothership.example:3478`), not the public
 no-cli
 no-tcp-relay
 no-multicast-peers
+# One login is shared by every app, and a call uses up to about 6 relays.
+# phonehome-watch reports it when this limit turns a request away.
 user-quota=12
+# Leave out `verbose`: it logs every client's address many times per call.
 # Deny every private range, then allow the bridge (.106) and coturn itself (.31).
 denied-peer-ip=10.0.0.0-10.255.255.255
 denied-peer-ip=172.16.0.0-172.31.255.255
