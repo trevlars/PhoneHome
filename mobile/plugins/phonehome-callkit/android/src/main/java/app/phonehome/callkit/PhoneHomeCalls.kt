@@ -59,7 +59,9 @@ object PhoneHomeCalls {
         var localHeld: Boolean = false,
         var remoteHeld: Boolean = false,
         var fromLineId: String = "",
-        var toLineId: String = ""
+        var toLineId: String = "",
+        /** Placed in the app on the native peer, with no Telecom connection. */
+        val nativeOutgoing: Boolean = false
     )
 
     @Volatile var live: LiveCall? = null
@@ -545,7 +547,8 @@ object PhoneHomeCalls {
         context.getSystemService(NotificationManager::class.java)?.cancel(id)
     }
 
-    fun startForeground(context: Context) {
+    fun startForeground(context: Context, microphone: Boolean = false) {
+        PhoneHomeCallService.pendingMicrophone = microphone
         val call = live
         val name = call?.callerName ?: "PhoneHome"
         val notification = try {
@@ -570,6 +573,39 @@ object PhoneHomeCalls {
     fun stopForeground(context: Context) {
         context.stopService(Intent(context, PhoneHomeCallService::class.java))
         cancel(context, NOTIF_ONGOING)
+    }
+
+    /**
+     * A call placed in the app on the native peer. startOutgoing (Telecom placeCall) stays
+     * unused for these, because it takes the call audio mode away from the peer. Without a
+     * phoneCall foreground service, though, Android silences the microphone once the caller
+     * leaves the app: on Android 16 "rec update ... VOICE_COMMUNICATION silenced" came about
+     * 30 s after Home, while both sides still showed Connected. The other side heard nothing.
+     * So the ongoing-call service runs for the length of the call.
+     */
+    fun startNativeOutgoing(context: Context, callId: String) {
+        if (live != null) return
+        live = LiveCall(
+            callId = callId.ifBlank { "out" },
+            handle = "PhoneHome",
+            callerName = "PhoneHome call",
+            outgoing = true,
+            answered = true,
+            nativeOutgoing = true
+        )
+        ensureChannels(context)
+        startForeground(context, microphone = true)
+    }
+
+    /** The hub named the call. Hang up from the notification must send that id. */
+    fun renameNativeOutgoing(callId: String) {
+        val call = live ?: return
+        if (call.nativeOutgoing && callId.isNotBlank()) live = call.copy(callId = callId)
+    }
+
+    /** The native peer closed. Incoming and Telecom calls end through end() as before. */
+    fun endNativeOutgoing(context: Context) {
+        if (live?.nativeOutgoing == true) end(context, DisconnectCause.LOCAL, emit = false, reason = "js")
     }
 }
 
@@ -639,7 +675,18 @@ class PhoneHomeCallService : Service() {
             .setOngoing(true)
             .build()
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 30 && pendingMicrophone) {
+                // Outgoing calls placed in the app. phoneCall alone still let Android
+                // silence the microphone a few seconds after the caller left the app.
+                // A microphone service must start while the app is in front, which an
+                // in-app dial always is. Incoming calls keep phoneCall only: they start
+                // from a push in the background, where a microphone type would throw.
+                startForeground(
+                    42,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(42, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
             } else {
                 startForeground(42, notification)
@@ -660,5 +707,7 @@ class PhoneHomeCallService : Service() {
 
     companion object {
         @Volatile var pendingNotification: Notification? = null
+        /** Set by PhoneHomeCalls.startForeground: an in-app outgoing call also needs the microphone. */
+        @Volatile var pendingMicrophone: Boolean = false
     }
 }

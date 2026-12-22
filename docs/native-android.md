@@ -42,6 +42,8 @@ Full-screen incoming intents can be revoked by the user on Android 14+. Each col
 
 A user force-stop blocks the next FCM until the app is opened again. That is an Android lock. Unrestricted battery use only stops Doze from delaying push. It does not undo force-stop.
 
+Calls placed in the app run on the native peer without Telecom's `placeCall`, which would take the call audio mode away from the peer. They still start the ongoing-call service, typed `phoneCall|microphone`. Android silences the microphone of a backgrounded app unless a foreground service of type `microphone` is running, and `phoneCall` alone was not enough. On Android 16, a call with no service was silenced about 30 s after Home, and a `phoneCall`-only service about 6 s after Home. With both types, the microphone stayed live for the rest of the call. Incoming calls keep `phoneCall` only, because they start from a push in the background, where a `microphone` service cannot start. Play's foreground-service declaration has to cover both permissions.
+
 The app does not hold `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. Google Play restricts that permission, and calls already arrive as high-priority FCM. When battery use is not Unrestricted, a cold start shows PhoneHome's own dialog. "Open settings" opens the app's App info page, where the user picks App battery usage → Unrestricted. "Not now" holds the dialog off for a week.
 
 ## What matches iOS

@@ -138,11 +138,13 @@ class PhoneHomeCallKitPlugin : Plugin() {
     @PluginMethod
     fun createNativeOffer(call: PluginCall) {
         val callId = call.getString("callId").orEmpty()
+        PhoneHomeCalls.startNativeOutgoing(context, callId)
         PhoneHomeNativePeer.createOffer(context, callId, call.getArray("iceServers")) { result ->
             result.onSuccess { sdp ->
                 call.resolve(JSObject().put("type", "offer").put("sdp", sdp))
             }
             result.onFailure { err ->
+                PhoneHomeCalls.endNativeOutgoing(context)
                 call.reject(err.message ?: "native offer failed")
             }
         }
@@ -150,7 +152,9 @@ class PhoneHomeCallKitPlugin : Plugin() {
 
     @PluginMethod
     fun updateNativeCallId(call: PluginCall) {
-        PhoneHomeNativePeer.updateCallId(call.getString("callId").orEmpty())
+        val id = call.getString("callId").orEmpty()
+        PhoneHomeNativePeer.updateCallId(id)
+        PhoneHomeCalls.renameNativeOutgoing(id)
         call.resolve()
     }
 
@@ -204,6 +208,7 @@ class PhoneHomeCallKitPlugin : Plugin() {
     @PluginMethod
     fun endNativeCall(call: PluginCall) {
         PhoneHomeNativePeer.end()
+        PhoneHomeCalls.endNativeOutgoing(context)
         call.resolve()
     }
 
