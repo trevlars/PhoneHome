@@ -42,6 +42,8 @@ Full-screen incoming intents can be revoked by the user on Android 14+. Each col
 
 A user force-stop blocks the next FCM until the app is opened again. That is an Android lock. Unrestricted battery use only stops Doze from delaying push. It does not undo force-stop.
 
+The app does not hold `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. Google Play restricts that permission, and calls already arrive as high-priority FCM. When battery use is not Unrestricted, a cold start shows PhoneHome's own dialog. "Open settings" opens the app's App info page, where the user picks App battery usage → Unrestricted. "Not now" holds the dialog off for a week.
+
 ## What matches iOS
 
 - Mothership HTTPS URL, `phonehome://connect?url=https…` invites, onboarding and migrate transfer on device.
