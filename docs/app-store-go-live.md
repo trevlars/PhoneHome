@@ -169,11 +169,13 @@ Package: `app.phonehome.android` · Upload: `cd mobile && ./scripts/play-upload.
 
 ### Console state (2026-12-22, read through the Play Developer API)
 
-- **Internal testing:** release **1.0** (version code **26**) is live to internal testers. **1.0.2 (27)** is uploaded as a draft beside it. Opt-in: `https://play.google.com/apps/internaltest/4701450517892842095`
-- **Closed testing (Alpha):** draft **1.0.2 (27)**. It replaced the October v19 draft. Still blocked on the App content declarations below.
+- **Internal testing:** release **1.0** (version code **26**) is live to internal testers. **1.0.2 (28)** is uploaded as a draft beside it. Opt-in: `https://play.google.com/apps/internaltest/4701450517892842095`
+- **Closed testing (Alpha):** draft **1.0.2 (28)**. Countries and testers are set; 0 testers have opted in. It waits on the foreground-service declaration, then Preview and confirm, then Send for review.
 - **Production:** no release. The app has never passed review, so the API can only create drafts. Roll out from the Console.
 - **Store listing:** complete (title, short and full description, 7 phone screenshots, feature graphic, icon). `https://play.google.com/store/apps/details?id=app.phonehome.android` returns **404** until a release passes review. Testers install from the **Play Store app** after opt-in (Profile → Manage apps & device → Testing).
-- 1.0.2 (27) is built from master, signed with the upload key, and checked: the private hub hostname appears nowhere in the bundle. It no longer requests `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (see [`native-android.md`](./native-android.md)).
+- 1.0.2 (28) is signed with the upload key and checked: the private hub hostname appears nowhere in the bundle. It no longer requests `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, and in-app calls keep the microphone in the background (see [`native-android.md`](./native-android.md)).
+- **Account:** the TrevLars developer account is a personal account, so production needs 12+ testers opted in to the closed test for 14 days in a row (the Console dashboard says so).
+- **App content:** 11 declarations were done on Oct 5 2026 (privacy policy, sign-in details, ads, content rating, target audience, data safety, advertising ID, full-screen intent, government, financial, health). Only **Foreground service permissions** is open. It needs a video link for `FOREGROUND_SERVICE_PHONE_CALL` and, from 1.0.2 (28), `FOREGROUND_SERVICE_MICROPHONE`. The video should show a call placed and answered, leaving the app with the ongoing-call notification showing, and returning to the same call.
 
 ### To production (Console only, in order)
 
