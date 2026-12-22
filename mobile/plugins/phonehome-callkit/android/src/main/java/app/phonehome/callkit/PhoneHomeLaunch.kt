@@ -1,6 +1,7 @@
 package app.phonehome.callkit
 
 import android.Manifest
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -25,6 +26,9 @@ object PhoneHomeLaunch {
     @Volatile var foreground: Boolean = false
     private var askedFullScreenThisProcess = false
     private var askedBatteryThisProcess = false
+    private const val LAUNCH_PREFS = "phonehome_launch"
+    private const val BATTERY_SNOOZE_UNTIL = "battery_snooze_until"
+    private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
 
     fun attach(listener: LaunchCoverListener) {
         covers.add(listener)
@@ -90,19 +94,39 @@ object PhoneHomeLaunch {
      * Doze can delay FCM. Unrestricted battery use is the supported exemption.
      * It does not undo a user force-stop. Android blocks the next push until
      * the app is opened again, and no app can override that.
+     *
+     * Google Play restricts REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, and calls already
+     * wake the phone with high-priority FCM. So this explains the setting and opens
+     * the app's own settings page instead of asking for the exemption directly.
+     * "Not now" holds the question off for a week.
      */
     fun ensureBatteryUnrestricted(activity: FragmentActivity) {
         val pm = activity.getSystemService(PowerManager::class.java) ?: return
         if (pm.isIgnoringBatteryOptimizations(activity.packageName)) return
         if (askedBatteryThisProcess) return
         askedBatteryThisProcess = true
-        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-            data = Uri.parse("package:${activity.packageName}")
-        }
-        try {
-            activity.startActivity(intent)
-        } catch (_: Exception) {
-        }
+        val prefs = activity.getSharedPreferences(LAUNCH_PREFS, Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < prefs.getLong(BATTERY_SNOOZE_UNTIL, 0L)) return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AlertDialog.Builder(activity)
+            .setTitle("Ring even when your phone is idle")
+            .setMessage(
+                "Android can hold back calls to save battery. On the next screen, " +
+                    "open Battery (or App battery usage) and choose Unrestricted."
+            )
+            .setPositiveButton("Open settings") { _, _ ->
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${activity.packageName}")
+                }
+                try {
+                    activity.startActivity(intent)
+                } catch (_: Exception) {
+                }
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                prefs.edit().putLong(BATTERY_SNOOZE_UNTIL, System.currentTimeMillis() + WEEK_MS).apply()
+            }
+            .show()
     }
 
     fun consumeInviteIntent(context: Context, intent: Intent?) {
