@@ -1,22 +1,17 @@
 #!/usr/bin/env node
-// Deploy web/storefront-pages, with its Pages Functions, to Cloudflare Pages.
+// Deploy web/storefront-pages to Cloudflare Pages (static pages only; nothing is
+// sold on the site, so there are no Pages Functions).
 //
 // The repo keeps placeholders so a clone never inherits the operator's details:
-// the pages say support@example.com, and no control-plane address is checked in.
-// This script:
+// the pages say support@example.com. This script:
 //   1. copies web/storefront-pages into a temp dir and replaces support@example.com
 //      with SUPPORT_EMAIL (from the environment or deploy/storefront.local.env,
 //      which is gitignored);
-//   2. adds web/storefront-functions as the site's Functions (the same-origin
-//      /v1/host-license proxy that buy.html and buy-success.html call);
-//   3. refuses to upload if any placeholder is left, or, for production, if the
-//      Pages project has no CONTROL_ORIGIN secret.
+//   2. refuses to upload if any placeholder is left.
 //
 //   node scripts/deploy-storefront.mjs                    # production (Pages branch "main")
 //   node scripts/deploy-storefront.mjs --branch preview-x # preview deployment only
 //   node scripts/deploy-storefront.mjs --dry-run          # build and check, no upload
-//
-// One-time setup:  wrangler pages secret put CONTROL_ORIGIN --project-name phonehome
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -26,7 +21,6 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PAGES_DIR = path.join(ROOT, "web/storefront-pages");
-const FUNCTIONS_DIR = path.join(ROOT, "web/storefront-functions");
 const LOCAL_ENV = path.join(ROOT, "deploy/storefront.local.env");
 const PLACEHOLDER_EMAIL = "support@example.com";
 const FORBIDDEN = [PLACEHOLDER_EMAIL, "mothership.example"];
@@ -79,7 +73,6 @@ function git(...args) {
 }
 
 const opts = parseArgs(process.argv.slice(2));
-const production = opts.branch === "main";
 loadLocalEnv();
 
 const supportEmail = String(process.env.SUPPORT_EMAIL || "").trim();
@@ -89,12 +82,7 @@ if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(supportEmail) || /@example\.(com|org|net)
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "phonehome-storefront-"));
 const outPublic = path.join(tmp, "public");
-const outFunctions = path.join(tmp, "functions");
 fs.cpSync(PAGES_DIR, outPublic, { recursive: true });
-fs.cpSync(FUNCTIONS_DIR, outFunctions, {
-  recursive: true,
-  filter: (src) => !/\.test\.[cm]?js$/.test(src) && path.basename(src) !== "package.json",
-});
 
 let replaced = 0;
 for (const file of walk(outPublic)) {
@@ -115,26 +103,13 @@ if (leftovers.length) {
 }
 console.log(`[storefront] support address filled in ${replaced} places; no placeholders left.`);
 
-if (production && !opts.dryRun) {
-  const list = run("wrangler", ["pages", "secret", "list", "--project-name", opts.project], { cwd: tmp });
-  if (list.status !== 0) fail(`Could not list Pages secrets:\n${list.stderr || list.stdout}`);
-  if (!/\bCONTROL_ORIGIN\b/.test(list.stdout)) {
-    fail(
-      `The "${opts.project}" project has no CONTROL_ORIGIN secret, so checkout would answer 503.\n` +
-        `  wrangler pages secret put CONTROL_ORIGIN --project-name ${opts.project}`
-    );
-  }
-} else if (!production) {
-  console.log("[storefront] Preview deploy: checkout answers 503 unless the preview environment has CONTROL_ORIGIN.");
-}
-
 if (opts.dryRun) {
   console.log(`[storefront] Dry run. Built site: ${tmp}`);
   process.exit(0);
 }
 
 const sha = git("rev-parse", "HEAD");
-const dirty = git("status", "--porcelain", "--", "web/storefront-pages", "web/storefront-functions") !== "";
+const dirty = git("status", "--porcelain", "--", "web/storefront-pages") !== "";
 const subject = git("log", "-1", "--format=%s").slice(0, 300) || "storefront deploy";
 const deploy = run(
   "wrangler",

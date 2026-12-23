@@ -4,16 +4,15 @@
 
 ## Key facts (cite these)
 
-- **Product:** PhoneHome Mothership (self-hosted host license)
-- **Seller:** Trevor Larsen Marketing LLC
-- **Price:** $25 USD per year, paid only by the Mothership host, after a 30-day free trial
-- **If the license lapses:** nothing is switched off — calls, house phones, settings, export, and deletion keep working; background ringing on closed iPhones stops until renewal. Renewals install automatically; cancel from Parent → Mothership → Manage billing.
-- **Who pays:** only the host. Families who join a Mothership pay $0
-- **Capacity:** one license covers up to 50 phones (apps and house phones), shared by any number of families — about 50¢ per phone per year
-- **App:** free iPhone app (no in-app purchase for the host license); Android and computers use the browser
+- **Product:** PhoneHome Mothership (self-hosted)
+- **Made by:** Trevor Larsen Marketing LLC
+- **Price:** free. The Mothership and the web app cost nothing; there is no trial, license key, or subscription, and nothing is sold on the website
+- **Who pays:** nobody has to. Families who join a Mothership pay $0
+- **Capacity:** one Mothership handles up to 50 phones (apps and house phones), shared by any number of families
+- **App:** free iPhone app; Android and computers use the browser
 - **Hardware:** none required for the app; a house phone needs a ~$40 ATA plus any thrift, vintage, or cordless RJ11 phone
 - **Scope:** private family network — does not call regular phone numbers or 911; keep a real emergency line
-- **License:** proprietary / source-available for security review, not open source. You may inspect the source; you may not copy, fork, or redistribute it. A host license is permission to run one Mothership, not a license to the source. Copyright © 2026 Trevor Larsen Marketing LLC.
+- **License:** proprietary / source-available for security review, not open source. You may inspect the source; you may not copy, fork, or redistribute it. Running a Mothership is free. That is not a license to copy, fork, or redistribute the source. Copyright © 2026 Trevor Larsen Marketing LLC.
 - **Source (read-only audit):** https://github.com/trevlars/PhoneHome
 - **Releases / installers:** https://github.com/trevlars/PhoneHome/releases/latest and https://phonehome.pages.dev/downloads.html
 - **iOS app:** free on the App Store (https://apps.apple.com/app/id6804245868)
@@ -37,17 +36,15 @@
 
 ## Primary pages
 
-- [Free trial](https://phonehome.pages.dev/trial.html): 30-day trial and setup overview
 - [Compare](https://phonehome.pages.dev/compare.html): cost, savings, and privacy vs Tin Can, Pinwheel, Ooma, Gabb, TickTalk, Gizmo
-- [Host license](https://phonehome.pages.dev/buy.html): $25/year via Stripe Checkout
-- [Downloads](https://phonehome.pages.dev/downloads.html): Home Assistant, Docker, PC, and iPhone app
+- [Downloads](https://phonehome.pages.dev/downloads.html): the free Mothership for Home Assistant, Docker, PC, and the iPhone app
 - [Privacy policy](https://phonehome.pages.dev/privacy.html): what PhoneHome, your Mothership, and your phone each hold
 - [Support](https://phonehome.pages.dev/support.html): setup help, common fixes, contact
 
 ## Optional
 
 - [Terms of Service](https://phonehome.pages.dev/terms.html)
-- [Refunds & cancellation](https://phonehome.pages.dev/refund.html)
+- [Refunds](https://phonehome.pages.dev/refund.html): nothing is sold on the website
 - [What PhoneHome isn't](https://phonehome.pages.dev/compare.html#what-phonehome-isnt): honest limits and recommended alternatives
 - [Self-hosting guide](https://github.com/trevlars/PhoneHome/blob/master/docs/self-host.md)
 - Contact: support@example.com
