@@ -13,6 +13,7 @@ import {
 import { ataLanPushEnabled } from "./ataSetup.js";
 import type { AtaDevice } from "./db.js";
 import { freepbxSyncConfigured } from "./freepbxSync.js";
+import { embeddedAsteriskEnabled } from "./embeddedAsterisk.js";
 import {
   getMothershipBillingAdminSnapshot,
   getMothershipOperatorRole,
@@ -91,7 +92,10 @@ export type MothershipAdminSnapshot = {
     sip_public_host: string;
     ata_lan_push: boolean;
     bridge_configured: boolean;
+    /** Lines reach the phone system (FreePBX sync, or embedded Asterisk). */
     freepbx_sync_configured: boolean;
+    /** "embedded": the hub writes the Asterisk config itself (docs/embedded-asterisk.md). */
+    sip_mode: "freepbx" | "embedded";
   };
   health: {
     softphone_online: number;
@@ -418,7 +422,8 @@ export function getMothershipAdminSnapshot(
       sip_public_host: defaultSipServer(),
       ata_lan_push: ataLanPushEnabled(),
       bridge_configured: bridgeConfigured(),
-      freepbx_sync_configured: freepbxSyncConfigured(),
+      freepbx_sync_configured: freepbxSyncConfigured() || embeddedAsteriskEnabled(),
+      sip_mode: embeddedAsteriskEnabled() ? "embedded" : "freepbx",
     },
     health: summarizeHealth(pods),
     integrity: integrityCounts(db),
