@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Deploy PhoneHome control onto lab CT 122 (free — existing box).
+# Deploy PhoneHome control (push-relay tokens) onto lab CT 122 (free — existing box).
+# The signing key keeps its old file name, host-license.pem; control reads it via
+# PUSH_TOKEN_PRIVATE_KEY_FILE (an existing control.env's HOST_LICENSE_PRIVATE_KEY_FILE
+# line also still works).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,7 +17,7 @@ DATA_DIR="/var/lib/phonehome-control"
 LOCAL_SECRETS="${HOME}/.phonehome-control"
 
 [[ -f "$LOCAL_SECRETS/host-license.pem" ]] || {
-  echo "Missing $LOCAL_SECRETS/host-license.pem — generate Ed25519 keys first" >&2
+  echo "Missing $LOCAL_SECRETS/host-license.pem (the push-token signing key) — generate an Ed25519 key first" >&2
   exit 1
 }
 
@@ -53,23 +56,16 @@ rm -rf "\$REMOTE_DIR.bak"
 mv "\$REMOTE_DIR.new" "\$REMOTE_DIR"
 
 if [[ ! -f "\$DATA_DIR/control.env" ]]; then
-  ADMIN_TOKEN="\$(openssl rand -hex 24)"
   cat > "\$DATA_DIR/control.env" <<EOF
 PORT=8791
 CONTROL_DATA_DIR=\${DATA_DIR}
-CONTROL_ADMIN_TOKEN=\${ADMIN_TOKEN}
-HOST_LICENSE_PRIVATE_KEY_FILE=\${DATA_DIR}/host-license.pem
-HOST_LICENSE_SUCCESS_URL=https://phonehome.pages.dev/buy-success.html?session_id={CHECKOUT_SESSION_ID}
-HOST_LICENSE_CANCEL_URL=https://phonehome.pages.dev/buy.html
+PUSH_TOKEN_PRIVATE_KEY_FILE=\${DATA_DIR}/host-license.pem
 EOF
   chmod 600 "\$DATA_DIR/control.env"
-  echo "\$ADMIN_TOKEN" > "\$DATA_DIR/admin.token"
-  chmod 600 "\$DATA_DIR/admin.token"
-  echo "NEW_ADMIN_TOKEN=\$ADMIN_TOKEN"
 else
-  # Ensure key file path is present
-  grep -q HOST_LICENSE_PRIVATE_KEY_FILE "\$DATA_DIR/control.env" || \
-    echo "HOST_LICENSE_PRIVATE_KEY_FILE=\${DATA_DIR}/host-license.pem" >> "\$DATA_DIR/control.env"
+  # Ensure the signing key path is present (either name works).
+  grep -qE "^(PUSH_TOKEN|HOST_LICENSE)_PRIVATE_KEY_FILE=" "\$DATA_DIR/control.env" || \
+    echo "PUSH_TOKEN_PRIVATE_KEY_FILE=\${DATA_DIR}/host-license.pem" >> "\$DATA_DIR/control.env"
 fi
 
 cat > "\$REMOTE_DIR/control/start.sh" <<'START'
@@ -80,9 +76,7 @@ set -a
 # shellcheck disable=SC1091
 source "\$DATA_DIR/control.env"
 set +a
-if [[ -n "\${HOST_LICENSE_PRIVATE_KEY_FILE:-}" && -f "\$HOST_LICENSE_PRIVATE_KEY_FILE" ]]; then
-  export HOST_LICENSE_PRIVATE_KEY="\$(cat "\$HOST_LICENSE_PRIVATE_KEY_FILE")"
-fi
+# Control reads the signing key from *_PRIVATE_KEY_FILE itself.
 exec /usr/bin/node /opt/phonehome-control/control/dist/index.js
 START
 chmod +x "\$REMOTE_DIR/control/start.sh"
@@ -110,12 +104,7 @@ sleep 1
 systemctl is-active phonehome-control
 curl -sf http://127.0.0.1:8791/health
 echo
-curl -sf http://127.0.0.1:8791/v1/host-license/product
-echo
 REMOTE
 
-# Pull admin token if new
-ssh "$PVE" "pct exec ${CTID} -- cat ${DATA_DIR}/admin.token" > "$LOCAL_SECRETS/admin.token" 2>/dev/null || true
-chmod 600 "$LOCAL_SECRETS/admin.token" 2>/dev/null || true
-echo "==> Done. Admin token: $LOCAL_SECRETS/admin.token"
+echo "==> Done."
 echo "==> Health: ssh ${PVE} pct exec ${CTID} -- curl -s http://127.0.0.1:8791/health"

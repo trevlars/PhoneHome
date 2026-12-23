@@ -91,9 +91,9 @@ export function verifyInstanceToken(
 }
 
 /**
- * Ed25519 key that verifies control-plane-issued push tokens (same key that
- * signs host licenses; tokens use kind "push"). Public by design.
- * PUSH_TOKEN_PUBLIC_KEY or HOST_LICENSE_PUBLIC_KEY override it.
+ * Ed25519 key that verifies control-plane-issued push tokens (kind "push").
+ * Public by design. PUSH_TOKEN_PUBLIC_KEY overrides it; HOST_LICENSE_PUBLIC_KEY,
+ * the name used before the Mothership became free, is still read.
  */
 export const DEFAULT_PUSH_TOKEN_PUBLIC_KEY = [
   "-----BEGIN PUBLIC KEY-----",
@@ -110,15 +110,14 @@ export type PushTokenClaims = {
   v: 1;
   kind: "push";
   iid: string;
-  basis?: string;
   iat: number;
   exp: number;
 };
 
 /**
  * Self-hosted Motherships: "<base64url body>.<base64url Ed25519 sig>" from the
- * control plane. Valid only while the instance's trial or host license covers
- * the push relay (control caps exp at 7 days and at the entitlement end).
+ * control plane, which gives one to any registered Mothership for free (7 days,
+ * refreshed before expiry). Pushes are still rate-limited per instance.
  */
 export function verifyPushToken(
   token: string,

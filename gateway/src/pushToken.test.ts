@@ -22,14 +22,18 @@ function sign(claims: Record<string, unknown>, privateKey: crypto.KeyObject): st
   return `${body}.${sig}`;
 }
 
-test("control-issued push tokens verify; licenses, expired, and forged tokens do not", () => {
+test("control-issued push tokens verify; other kinds, expired, and forged tokens do not", () => {
   const k = keys();
   const now = 1_000_000;
-  const good = sign({ v: 1, kind: "push", iid: IID, basis: "trial", iat: now, exp: now + 3600 }, k.privateKey);
+  const good = sign({ v: 1, kind: "push", iid: IID, iat: now, exp: now + 3600 }, k.privateKey);
   assert.equal(verifyPushToken(good, k.publicPem, now + 1).iid, IID);
   assert.throws(() => verifyPushToken(good, k.publicPem, now + 3601), /Expired/);
-  const license = sign({ v: 1, kind: "licensed", instanceId: IID, iat: now, exp: now + 3600 }, k.privateKey);
-  assert.throws(() => verifyPushToken(license, k.publicPem, now + 1), /Invalid/);
+  // Tokens issued before the relay was free carried a "basis" claim; they still verify until they expire.
+  const older = sign({ v: 1, kind: "push", iid: IID, basis: "trial", iat: now, exp: now + 3600 }, k.privateKey);
+  assert.equal(verifyPushToken(older, k.publicPem, now + 1).iid, IID);
+  // Same key, different kind (the old signed host licenses): never a push token.
+  const otherKind = sign({ v: 1, kind: "licensed", instanceId: IID, iat: now, exp: now + 3600 }, k.privateKey);
+  assert.throws(() => verifyPushToken(otherKind, k.publicPem, now + 1), /Invalid/);
   const forged = sign({ v: 1, kind: "push", iid: IID, iat: now, exp: now + 3600 }, keys().privateKey);
   assert.throws(() => verifyPushToken(forged, k.publicPem, now + 1), /Invalid/);
   const tooLong = sign({ v: 1, kind: "push", iid: IID, iat: now, exp: now + 30 * 86400 }, k.privateKey);
