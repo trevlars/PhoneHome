@@ -8,7 +8,7 @@ The Mac install is a **menu bar app** shipped as a DMG — not shell scripts.
 - **UFO icon** in the menu bar — like other server tools
 - **Start at login** via System Settings (registered by the app)
 - Opens **http://127.0.0.1:8787** for setup; config in `~/.phonehome/`
-- **No Gatekeeper prompt** when the release was signed + notarized with our Developer ID (see below); otherwise a one-time right-click → Open
+- **No Gatekeeper prompt**: release DMGs are signed with our Developer ID and notarized by Apple (see below)
 
 ## Install (parents)
 
@@ -49,24 +49,27 @@ Version comes from `MOTHERSHIP_VERSION`, else the `vX.Y.Z` git tag on CI, else `
 
 ## Release signing (maintainers)
 
-Requires [Apple Developer Program](https://developer.apple.com/programs/) and a **Developer ID Application** certificate. `./macos/Scripts/upload-signing-secrets.sh` exports the cert and sets the GitHub secrets.
+The Developer ID key never goes to GitHub: no signing secrets are stored there, and CI never
+attaches an unsigned Mac build to a release. Tag `v*` makes CI attach the Linux and Windows
+bundles; the macOS DMG and the darwin-arm64 zip are built, signed and notarized on the
+maintainer's Mac afterwards:
 
-| Secret | Purpose |
-| --- | --- |
-| `APPLE_TEAM_ID` | 10-char Team ID |
-| `DEVELOPER_ID_APP` | `Developer ID Application: Your Name (TEAMID)` |
-| `DEVELOPER_ID_CERTIFICATE_BASE64` | `.p12` export, base64 |
-| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | `.p12` password |
-| `NOTARY_API_KEY_ID` | App Store Connect API key (preferred) |
-| `NOTARY_API_ISSUER` | Issuer UUID |
-| `NOTARY_API_KEY_BASE64` | App Store Connect API `.p8`, base64 |
+```bash
+SIGNING_KEYCHAIN=path/to/signing.keychain-db \
+NOTARY_API_KEY_PATH=path/to/AuthKey.p8 NOTARY_API_KEY_ID=… NOTARY_API_ISSUER=… \
+  ./macos/Scripts/publish-notarized-mac.sh vX.Y.Z
+```
 
-Without these secrets CI still produces a working **ad-hoc signed** DMG. With them the DMG is
-Developer ID signed and notarized.
+The script builds both files from the tag, signs every Mach-O with the hardened runtime and a
+timestamp, notarizes both, staples the DMG, uploads them to the release, checks GitHub's
+sha256 against the local files, and updates the release notes.
 
-Tag `v*` triggers both the zip/tar bundles (Linux / Windows / Mac zip) and the macOS DMG
-workflow. To test the Mac build without tagging, run **macOS Mothership app** from the Actions
-tab (`workflow_dispatch`) — the DMG is attached as a workflow artifact.
+- Keep the Developer ID identity in its own keychain and point `SIGNING_KEYCHAIN` at it.
+  Do **not** add that keychain to the user keychain search list: an extra keychain there made
+  every other identity's `codesign` on the Mac fail ("unable to build chain to self-signed root").
+- The script refuses to run while another `xcodebuild` is running (one build at a time).
+- CI's macOS jobs still build an ad-hoc DMG and zip as workflow artifacts, for testing only. To
+  test the Mac build without tagging, run **macOS Mothership app** from the Actions tab.
 
 ## App icon
 
