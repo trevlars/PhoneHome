@@ -57,9 +57,9 @@ PhoneHome is the home phone, reborn — a private, encrypted calling network for
 
 **Hosting**
 • One Mothership server per extended-family network
-• Host pays $25/year after 30-day trial; families who join pay $0
-• Up to 50 phones per license
-• Proprietary software. A host license is permission to run one Mothership.
+• Free: the Mothership and the web app cost nothing; families who join pay $0
+• Up to 50 phones per Mothership
+• Proprietary software. Running a Mothership is free; the source is for inspection only.
 
 **Honest limits**
 • Does not call regular phone numbers
@@ -81,7 +81,7 @@ Privacy: https://phonehome.pages.dev/privacy.html
 Open the link your family sent, or install the iPhone app and paste their Mothership HTTPS address. You don't need this subreddit to join.
 
 **Want to host?**
-1. Start a free trial: https://phonehome.pages.dev/trial.html
+1. Download the free Mothership: https://phonehome.pages.dev/downloads.html
 2. Pick a platform: macOS, Linux, Windows, Home Assistant, or Docker
 3. Set HTTPS (DuckDNS or your own domain)
 4. Create parent + kid lines, send invites
@@ -192,7 +192,7 @@ TestFlight (beta): https://testflight.apple.com/join/4SWCTNec
 ### #faq pinned links
 
 - Home: https://phonehome.pages.dev
-- Trial: https://phonehome.pages.dev/trial.html
+- Downloads: https://phonehome.pages.dev/downloads.html
 - Compare: https://phonehome.pages.dev/compare.html
 - Self-host: https://github.com/trevlars/PhoneHome/blob/master/docs/self-host.md
 - r/PhoneHome: https://reddit.com/r/PhoneHome

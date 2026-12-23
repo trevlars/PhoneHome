@@ -76,9 +76,14 @@ The hub retries the other APNs host on `BadDeviceToken` so a TestFlight/producti
 
 Without APNs keys, pushes are skipped (logged) so lab softphone WS still works when the app is open.
 
-### Managed Mothership push gateway
+### Push gateway with an instance secret
 
-Managed customer VPSs never receive the PhoneHome Apple `.p8` key. Set:
+Most self-hosted Motherships use free control-issued relay tokens and need only
+`PHONEHOME_CONTROL_URL` and `PUSH_GATEWAY_URL` ([`pricing.md`](./pricing.md)).
+A hub can instead sign its own gateway requests with an instance secret, if
+whoever runs the gateway added that id and secret to the gateway's
+`MOTHERSHIP_INSTANCE_SECRETS` (managed hosting is not offered). Such a hub never
+receives the PhoneHome Apple `.p8` key. Set:
 
 ```bash
 PUSH_GATEWAY_URL=https://push.phonehome.example
