@@ -1882,6 +1882,8 @@ const state = {
   plus: null,
   /** A native app from before the unlock: treat everything as unlocked. */
   plusLegacy: false,
+  /** Whether this Mothership can push to this phone's platform (null until known). */
+  pushReady: null,
   sessionId: localStorage.getItem("kl_session") || "",
   user: null,
   households: [],
@@ -5757,8 +5759,30 @@ function ringerOptionsHtml(stored, attr) {
 }
 
 /** Read the unlock from the native app. An app without getPlusStatus predates the unlock. */
+/**
+ * Whether this Mothership can wake this phone with a push (an Apple key or the
+ * relay for iPhones, a Firebase account for Android). null until known. Without
+ * it a closed app gets nothing at all, so the unlock is not offered.
+ */
+async function loadPushReady() {
+  if (!isNativeAppShell()) return;
+  try {
+    const res = await fetch("/api/bridge/health", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const ready = isNativeAndroidShell() ? Boolean(data.fcmConfigured) : Boolean(data.apnsVoipConfigured);
+    if (state.pushReady !== ready) {
+      state.pushReady = ready;
+      render();
+    }
+  } catch {
+    /* unknown: leave it null */
+  }
+}
+
 async function loadPlusStatus() {
   if (!isNativeAppShell()) return;
+  void loadPushReady();
   try {
     setPlusStatus(await nativeCallKitInvoke("getPlusStatus"));
   } catch (e) {
@@ -5828,8 +5852,10 @@ function plusCardHtml() {
   if (!p) return `<div class="parent-field" id="plus-field">${head}<p class="tiny">Checking…</p></div>`;
   const familyOffered = !isNativeAndroidShell();
   const price = (kind) => plusText(p.products?.find((x) => x.kind === kind)?.price || PLUS_FALLBACK_PRICE[kind]);
-  const open = !p.grandfathered && p.tier === "none";
-  let status = "Not unlocked.";
+  // Never sell ringing when closed where it cannot work.
+  const noPush = state.pushReady === false;
+  const open = !p.grandfathered && p.tier === "none" && !noPush;
+  let status = noPush && !p.grandfathered && p.tier === "none" && !p.trialActive ? "Not offered on this Mothership." : "Not unlocked.";
   if (p.grandfathered) status = "Included: you had PhoneHome before the unlock existed.";
   else if (p.tier === "family") status = "Unlocked for your family.";
   else if (p.tier === "personal") status = "Unlocked for you.";
@@ -5850,7 +5876,7 @@ function plusCardHtml() {
       buttons.push(`<button type="button" class="ghost" data-plus-buy="family">For your family · ${price("family")}</button>`);
     }
   }
-  if (familyOffered && !p.grandfathered && p.tier === "personal") {
+  if (familyOffered && !noPush && !p.grandfathered && p.tier === "personal") {
     buttons.push(`<button type="button" class="ghost" data-plus-buy="upgrade">Upgrade to family · ${price("upgrade")}</button>`);
   }
   const terms =
@@ -5862,7 +5888,11 @@ function plusCardHtml() {
   return `<div class="parent-field" id="plus-field">
     ${head}
     <p class="tiny"><strong>${plusText(status)}</strong></p>
-    <p class="tiny">With the unlock, calls ring on your lock screen even when PhoneHome is closed, and the extra themes and ringers turn on. Without it, calls still work with the app open, and a closed app gets a notification to open it.${terms}</p>
+    <p class="tiny">${
+      noPush
+        ? "This Mothership can't wake a closed app, so calls ring only while PhoneHome is open, and the unlock isn't offered here. Its host can turn on push."
+        : `With the unlock, calls ring on your lock screen even when PhoneHome is closed, and the extra themes and ringers turn on. Without it, calls still work with the app open, and a closed app gets a notification to open it.${terms}`
+    }</p>
     ${buttons.length ? `<div class="btn-row">${buttons.join("")}</div>` : ""}
     <button type="button" class="ghost" data-plus-restore style="margin-top:8px">Restore purchases</button>
   </div>`;
