@@ -1,6 +1,6 @@
 {
   "name": "phonehome",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "description": "PhoneHome — the home phone, reborn. Private family softphones. Maintained by trevlars.",
   "workspaces": [
