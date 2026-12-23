@@ -23861,13 +23861,15 @@ html.capacitor-native .parent-jump a.is-on:active {
 }
 
 /* PhoneHome unlock (docs/pricing.md): paid themes and ringers in the native apps. */
-.theme-opt.locked,
-.ringer-opt.locked {
+/* Locked (paid) options stay readable: only the preview swatch is dimmed. Dimming the
+   whole button dropped names and their small descriptions below readable contrast in
+   most themes (theme audit, 2026-12-23). The card's own line says "With the unlock"; a
+   suffix on the name only truncated it. */
+.theme-opt.locked .theme-swatch {
   opacity: 0.55;
 }
-.theme-opt.locked strong::after {
-  content: " · unlock";
-  font-weight: 500;
-  opacity: 0.8;
+.theme-opt.locked,
+.ringer-opt.locked {
+  border-style: dashed;
 }
 
