@@ -1,10 +1,10 @@
-# Home Assistant OS add-on — PhoneHome Mothership (trial + licensed)
+# Home Assistant OS add-on — PhoneHome Mothership (free)
 name: PhoneHome Mothership
 version: "0.1.0"
 slug: phonehome
 description: >-
-  Self-hosted PhoneHome Mothership for private family softphones. 30-day trial from first
-  start, then paste a $25/year signed host license. Free iOS/PWA clients connect to your HTTPS URL.
+  Self-hosted PhoneHome Mothership for private family softphones. Free to run; no license
+  key or trial. Free iOS/PWA clients connect to your HTTPS URL.
 url: https://github.com/trevlars/PhoneHome
 arch:
   - aarch64
@@ -20,13 +20,7 @@ map:
   - ssl
   - share:rw
 options:
-  host_license: ""
-  host_license_enforce: true
-  host_license_buy_url: "https://phonehome.pages.dev/buy.html"
   public_base_url: ""
 schema:
-  host_license: str?
-  host_license_enforce: bool
-  host_license_buy_url: str
   public_base_url: str?
 image: ghcr.io/trevlars/phonehome-mothership-{arch}

@@ -50,6 +50,11 @@ REMIND = DAY
 DISK_PCT = 90
 CERT_DAYS = 14
 BACKUP_DAYS = 8
+# The weekly restore test (phonehome-restore-test) writes its result here.
+RESTORE_STATE = Path(os.environ.get("PHONEHOME_RESTORE_TEST_STATE", "/var/lib/phonehome/restore-test.json"))
+RESTORE_DAYS = 8
+# Alert while the backup disk holds fewer than this many nights of new archives.
+BACKUP_NIGHTS = 3
 # Five seconds of audio sent to the house phone. Shorter calls prove nothing.
 SILENT_MIN_PACKETS = 250
 # phonehome-media-cache-clean deletes played audio after 10-15 minutes.
@@ -151,6 +156,49 @@ def stale_media(conf: str, public_ip: str) -> list[str]:
 def backup_ok(log: str, ctid: str) -> bool:
     """Whether the newest vzdump log for a container ends in success."""
     return f"Finished Backup of VM {ctid}" in log and "ERROR:" not in log
+
+
+def archive_info(log: str) -> tuple[str, int] | None:
+    """Path and size of the archive a vzdump log wrote."""
+    path = re.findall(r"creating vzdump archive '([^']+)'", log)
+    size = re.findall(r"archive file size: ([\d.]+)\s*([KMGT]?)B", log)
+    if not path or not size:
+        return None
+    num, unit = size[-1]
+    scale = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}[unit]
+    return path[-1], int(float(num) * scale)
+
+
+def backup_space_problem(free: int, nightly: int, nights: int = BACKUP_NIGHTS) -> Problem | None:
+    """The backup disk holds too few nights of new PhoneHome archives."""
+    if nightly <= 0 or free >= nights * nightly:
+        return None
+    left = free // nightly
+    return Problem(
+        "backup-space",
+        f"The backup disk has {free / 1024 ** 3:.0f} GB free, room for about {left} more "
+        f"night{'' if left == 1 else 's'} of PhoneHome backups. A backup fails when the disk is "
+        "full, and old ones are only pruned after a new one succeeds.",
+    )
+
+
+def restore_problem(result: str | None, now: float) -> Problem | None:
+    """The weekly restore test never ran, failed, or is too old."""
+    if result is None:
+        return Problem("restore-test", "The weekly backup restore test has never run.")
+    try:
+        data = json.loads(result)
+        at = float(data["at"])
+    except (ValueError, KeyError, TypeError):
+        return Problem("restore-test", "The weekly backup restore test left an unreadable result.")
+    if not data.get("ok"):
+        bad = [r for r in data.get("results", []) if not r.get("ok")]
+        why = "; ".join(f"container {r.get('ct')}: {r.get('detail')}" for r in bad) or "no detail"
+        return Problem("restore-test", f"The weekly backup restore test failed. {why}.")
+    days = int((now - at) // DAY)
+    if days > RESTORE_DAYS:
+        return Problem("restore-test", f"The weekly backup restore test last passed {days} days ago.")
+    return None
 
 
 def lingering_media(dry_run: str) -> int:
@@ -488,6 +536,25 @@ def check_backups(_state: dict) -> list[Problem]:
     return problems
 
 
+def check_backup_space(_state: dict) -> list[Problem]:
+    nightly, folder = 0, ""
+    for ctid in (PHONEHOME_CT, FREEPBX_CT):
+        log = Path(f"/var/log/vzdump/lxc-{ctid}.log")
+        info = archive_info(log.read_text(errors="replace")) if log.exists() else None
+        if info:
+            folder, nightly = os.path.dirname(info[0]), nightly + info[1]
+    if not folder or not os.path.isdir(folder):
+        return []
+    problem = backup_space_problem(shutil.disk_usage(folder).free, nightly)
+    return [problem] if problem else []
+
+
+def check_restore_test(_state: dict) -> list[Problem]:
+    result = RESTORE_STATE.read_text() if RESTORE_STATE.exists() else None
+    problem = restore_problem(result, time.time())
+    return [problem] if problem else []
+
+
 CHECKS = (
     check_hub,
     check_bridge,
@@ -502,6 +569,8 @@ CHECKS = (
     check_sip_cert,
     check_disks,
     check_backups,
+    check_backup_space,
+    check_restore_test,
 )
 
 

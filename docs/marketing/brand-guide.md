@@ -27,7 +27,7 @@ Until [`docs/commercial-legal-review.md`](../commercial-legal-review.md) is sign
 
 ## Color palettes
 
-PhoneHome uses two related systems. Use the **landing/dark** palette for social video overlays, Reels, and the Cloudflare homepage. Use **green accent** for legal/trial/buy pages and Stripe.
+PhoneHome uses two related systems. Use the **landing/dark** palette for social video overlays, Reels, and the Cloudflare homepage. Use **green accent** for the downloads and legal pages.
 
 ### Landing / social (primary for IG, TikTok, YouTube)
 
@@ -43,14 +43,14 @@ PhoneHome uses two related systems. Use the **landing/dark** palette for social 
 
 Source: [`web/storefront-pages/landing.css`](../../web/storefront-pages/landing.css)
 
-### Storefront / Stripe / legal
+### Storefront / legal
 
 | Token | Hex | Use |
 | ----- | --- | --- |
 | Accent green | `#1f6b4a` | Buttons, theme-color on legal pages |
-| Dark green | `#14201a` | Stripe secondary |
+| Dark green | `#14201a` | Secondary |
 
-Source: [`web/storefront-pages/storefront.css`](../../web/storefront-pages/storefront.css), [`control/scripts/configure-stripe-business.mjs`](../../control/scripts/configure-stripe-business.mjs)
+Source: [`web/storefront-pages/storefront.css`](../../web/storefront-pages/storefront.css)
 
 ## Typography
 
@@ -58,7 +58,7 @@ Source: [`web/storefront-pages/storefront.css`](../../web/storefront-pages/store
 | ---- | ---- | ------- |
 | Display / headlines | **Fraunces** | 560, 680; italic 560 for emphasis |
 | Body | **Sora** | 400–700 |
-| Code / mono | **IBM Plex Mono** | 400, 500 (legal/trial pages only) |
+| Code / mono | **IBM Plex Mono** | 400, 500 (legal and downloads pages only) |
 
 Google Fonts link (landing):
 

@@ -61,6 +61,58 @@ export function apnsConfigured(): boolean {
   return Boolean(loadConfig());
 }
 
+/**
+ * Custom push keys relayed to Apple. End-to-end encrypted payloads (v/kid/enc)
+ * are forwarded untouched and the relay never sees names or line ids; legacy
+ * cleartext fields are passed through only when present. Empty values dropped.
+ */
+export function pushDataFields(payload: GatewayPushRequest["payload"]): Record<string, string | number> {
+  const out: Record<string, string | number> = { callId: String(payload.callId).slice(0, 160) };
+  const add = (key: string, max: number) => {
+    const text = String(payload[key] ?? "").trim().slice(0, max);
+    if (text) out[key] = text;
+  };
+  if (typeof payload.enc === "string" && payload.enc) {
+    out.v = Number(payload.v) || 1;
+    add("kid", 32);
+    add("enc", 4096);
+    return out;
+  }
+  add("handle", 160);
+  add("callerName", 64);
+  add("fromLineId", 160);
+  add("toLineId", 160);
+  return out;
+}
+
+/**
+ * Content allowed from self-hosted Motherships (control-issued push tokens). Anyone can
+ * run a Mothership, so the relay never forwards their cleartext caller names or custom
+ * alert text: ciphertext (v/kid/enc) passes untouched, cleartext keeps routing ids only,
+ * and alert text is generic. Managed (HS256) traffic is unchanged.
+ */
+export function selfHostedPayload(p: GatewayPushRequest["payload"]): GatewayPushRequest["payload"] {
+  const voicemail = String(p.type || "") === "voicemail";
+  const out: GatewayPushRequest["payload"] = {
+    callId: p.callId,
+    type: voicemail ? "voicemail" : "incoming_call",
+    title: "PhoneHome",
+    body: voicemail ? "New voicemail" : "Incoming call",
+  };
+  if (typeof p.badge === "number") out.badge = p.badge;
+  if (typeof p.enc === "string" && p.enc) {
+    out.v = p.v;
+    out.kid = p.kid;
+    out.enc = p.enc;
+    return out;
+  }
+  for (const key of ["handle", "fromLineId", "toLineId"]) {
+    if (p[key] !== undefined && p[key] !== null) out[key] = p[key];
+  }
+  out.callerName = "PhoneHome";
+  return out;
+}
+
 export function normalizeDeviceToken(raw: string): string {
   return String(raw || "").replace(/[^0-9a-f]/gi, "").toLowerCase();
 }
@@ -88,21 +140,15 @@ function postApns(
   const token = normalizeDeviceToken(request.deviceToken);
   if (token.length < 16) return Promise.resolve({ ok: false, reason: "bad-token", production });
   const topic = kind === "voip" ? `${cfg.bundleId}.voip` : cfg.bundleId;
+  const data = pushDataFields(request.payload);
   const body =
     kind === "voip"
-      ? JSON.stringify({
-          aps: { "content-available": 1 },
-          callId: request.payload.callId,
-          handle: String(request.payload.handle || ""),
-          callerName: String(request.payload.callerName || "Family").slice(0, 64),
-          fromLineId: String(request.payload.fromLineId || ""),
-          toLineId: String(request.payload.toLineId || ""),
-        })
+      ? JSON.stringify({ aps: { "content-available": 1 }, ...data })
       : JSON.stringify({
           aps: {
             alert: {
               title: String(request.payload.title || "PhoneHome").slice(0, 64),
-              body: String(request.payload.body || "PhoneHome call").slice(0, 120),
+              body: String(request.payload.body || "Incoming call").slice(0, 120),
             },
             sound: "default",
             ...(typeof request.payload.badge === "number"
@@ -110,11 +156,7 @@ function postApns(
               : {}),
           },
           type: String(request.payload.type || "incoming_call"),
-          callId: request.payload.callId,
-          handle: String(request.payload.handle || ""),
-          callerName: String(request.payload.callerName || "Family").slice(0, 64),
-          fromLineId: String(request.payload.fromLineId || ""),
-          toLineId: String(request.payload.toLineId || ""),
+          ...data,
         });
   const host = production ? "api.push.apple.com" : "api.sandbox.push.apple.com";
   const expiration =

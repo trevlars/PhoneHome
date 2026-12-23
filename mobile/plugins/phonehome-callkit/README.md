@@ -67,6 +67,7 @@ npx cap sync
 * [`getMigrateTransfer()`](#getmigratetransfer)
 * [`setMigrateTransfer(...)`](#setmigratetransfer)
 * [`clearMigrateTransfer()`](#clearmigratetransfer)
+* [`getPushKey()`](#getpushkey)
 * [`addListener('voipToken' | 'voipTokenInvalid' | 'inviteLink' | 'apnsToken' | 'apnsTokenInvalid' | 'incomingPush' | 'incomingAlert' | 'callAnswered' | 'callEnded' | 'nativeRemoteEnded' | 'callStarted' | 'callConnected' | 'callHeld' | 'audioActivated' | 'audioDeactivated' | 'nativeLocalAnswer' | 'nativeIceCandidate' | 'nativeConnectionState' | 'nativeMediaStat', ...)`](#addlistenervoiptoken--voiptokeninvalid--invitelink--apnstoken--apnstokeninvalid--incomingpush--incomingalert--callanswered--callended--nativeremoteended--callstarted--callconnected--callheld--audioactivated--audiodeactivated--nativelocalanswer--nativeicecandidate--nativeconnectionstate--nativemediastat-)
 * [Interfaces](#interfaces)
 * [Type Aliases](#type-aliases)
@@ -656,6 +657,22 @@ clearMigrateTransfer() => Promise<{ cleared: boolean; }>
 ```
 
 **Returns:** <code>Promise&lt;{ cleared: boolean; }&gt;</code>
+
+--------------------
+
+
+### getPushKey()
+
+```typescript
+getPushKey() => Promise<{ pushKey: string; kid: string; }>
+```
+
+Base64 push payload key for the current Mothership (HKDF-derived per Mothership from a
+device secret that never leaves the Keychain) and its key id. Register `pushKey` with the
+push token so the Mothership can end-to-end encrypt push contents. Empty on web / when no
+Mothership is set. Never log it.
+
+**Returns:** <code>Promise&lt;{ pushKey: string; kid: string; }&gt;</code>
 
 --------------------
 

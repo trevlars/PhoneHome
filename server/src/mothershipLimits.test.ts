@@ -7,7 +7,6 @@ import {
   getMothershipLimits,
   getMothershipStats,
 } from "./mothershipLimits.js";
-import { setManagedEntitlements } from "./managedEntitlements.js";
 
 test("getMothershipStats counts pods", () => {
   const db = openDb(":memory:");
@@ -76,31 +75,5 @@ test("assertMothershipCanAddPod blocks at max", () => {
     if (prev === undefined) delete process.env.MOTHERSHIP_MAX_PODS;
     else process.env.MOTHERSHIP_MAX_PODS = prev;
     void getMothershipLimits();
-  }
-});
-
-test("managed entitlements supply limits while explicit host env still wins", () => {
-  const maxPods = process.env.MOTHERSHIP_MAX_PODS;
-  delete process.env.MOTHERSHIP_MAX_PODS;
-  setManagedEntitlements({
-    plan: "family",
-    maxPods: 12,
-    warnPods: 8,
-    maxLines: 60,
-    warnLines: 40,
-    iosPush: true,
-    graceDays: 7,
-    instanceStatus: "active",
-    subscriptionStatus: "active",
-    refreshedAt: new Date().toISOString(),
-  });
-  try {
-    assert.equal(getMothershipLimits().maxPods, 12);
-    process.env.MOTHERSHIP_MAX_PODS = "9";
-    assert.equal(getMothershipLimits().maxPods, 9);
-  } finally {
-    setManagedEntitlements(null);
-    if (maxPods === undefined) delete process.env.MOTHERSHIP_MAX_PODS;
-    else process.env.MOTHERSHIP_MAX_PODS = maxPods;
   }
 });

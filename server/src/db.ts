@@ -602,6 +602,15 @@ function migrateSchema(db: Database.Database): void {
   if (!pdNames.has("apns_env")) {
     db.exec(`ALTER TABLE push_devices ADD COLUMN apns_env TEXT`);
   }
+  // Per-device push payload keys (pushCrypto.ts). Same DDL as ensurePushKeysTable.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS push_keys (
+      token TEXT PRIMARY KEY,
+      kid TEXT NOT NULL,
+      key_b64 TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS allowlist_declined (

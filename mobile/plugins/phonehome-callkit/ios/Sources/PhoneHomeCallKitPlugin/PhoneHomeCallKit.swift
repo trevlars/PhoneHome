@@ -1635,7 +1635,8 @@ import Intents
             completion()
             return
         }
-        let root = payload.dictionaryPayload
+        // Decrypt end-to-end encrypted fields (fast, local) before reporting to CallKit.
+        let root = PhoneHomePushCrypto.decrypted(payload.dictionaryPayload)
         let callId = (root["callId"] as? String) ?? UUID().uuidString
         let handle = (root["handle"] as? String) ?? "PhoneHome"
         let callerName = (root["callerName"] as? String) ?? "Family"
@@ -1709,7 +1710,8 @@ import Intents
         completionHandler()
     }
 
-    private func emitIncomingAlert(from userInfo: [AnyHashable: Any], source: String) {
+    private func emitIncomingAlert(from rawUserInfo: [AnyHashable: Any], source: String) {
+        let userInfo = PhoneHomePushCrypto.decrypted(rawUserInfo)
         let type = (userInfo["type"] as? String) ?? ""
         if type == "voicemail" {
             var data: [String: Any] = [

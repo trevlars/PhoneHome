@@ -110,7 +110,7 @@ const RULES_TEXT = `Welcome to **PhoneHome** — the home phone, reborn.
 const FAQ_TEXT = `**PhoneHome FAQ** (pinned links)
 
 • Home: https://phonehome.pages.dev
-• Free trial: https://phonehome.pages.dev/trial.html
+• Free download: https://phonehome.pages.dev/downloads.html
 • Compare: https://phonehome.pages.dev/compare.html
 • Self-host: https://github.com/trevlars/PhoneHome/blob/master/docs/self-host.md
 • r/PhoneHome: https://reddit.com/r/PhoneHome

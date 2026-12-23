@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore-test the PhoneHome backups every Sunday morning
+
+[Timer]
+OnCalendar=Sun *-*-* 04:40
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

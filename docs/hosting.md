@@ -177,6 +177,8 @@ Do not run `fwconsole restart` or `fwconsole start` over SSH or `pct exec`. With
 | Certificates | under 14 days left, or not valid |
 | Disks and thin pools | 90% full |
 | Backups | no successful `vzdump` of either container in 8 days |
+| Backup space | the backup disk holds fewer than 3 nights of new archives, sized from the last ones |
+| Restore test | the weekly restore test never ran, failed, or last passed over 8 days ago |
 
 It sends one message when a problem starts, one a day while it lasts, and one when it is fixed. Messages name extensions, not people, because they pass through push services.
 
@@ -224,7 +226,12 @@ pvesh create /cluster/backup --id phonehome-nightly --vmid <phonehome-ct>,<freep
 
 `--tmpdir` is required with the private folder. Unprivileged containers are read by a process that is not root, which cannot reach temp files inside it, so every backup fails with `exit code 2`. Use it for manual `vzdump` runs to that storage too.
 
-An archive is only a backup once it restores. Extract `kids-landline.db` with its `-wal` file and run `PRAGMA integrity_check` on it.
+An archive is only a backup once it restores. `phonehome-restore-test.timer` (installed by `deploy/proxmox-rsync.sh`) proves it every Sunday at 04:40:
+- It restores the newest archive of each container into a throwaway container (ID 998 by default, on `local-lvm`) and removes its network. The copy is never started.
+- For the PhoneHome container it copies `kids-landline.db` (with its `-wal`) and `control.db` out and runs `PRAGMA integrity_check`. For FreePBX it checks the Asterisk config and the database folders.
+- It then destroys the copy and writes `/var/lib/phonehome/restore-test.json`, which `phonehome-watch` reads.
+- It takes about 3 minutes for both containers.
+- Run it by hand with `systemctl start phonehome-restore-test`; the result is in `journalctl -u phonehome-restore-test`.
 
 Before a risky manual change to the database, a copy is fine, but delete it once the change is confirmed. A copy keeps what families delete afterwards (`docs/privacy-security.md`), and the nightly archives already cover recovery. In Dec 2026, 21 such copies from August and September were found and deleted. `phonehome-watch` reports copies left next to the database for over 14 days.
 

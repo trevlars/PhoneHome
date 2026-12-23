@@ -55,7 +55,7 @@
       "availableLanguage": "English"
     }
   ],
-  "description": "Self-hosted family calling Mothership: private mesh, free softphones, any RJ11 analog via ATA, $25/year host license covering up to 50 phones."
+  "description": "Self-hosted family calling Mothership: private mesh, free softphones, any RJ11 analog via ATA. The Mothership is free and handles up to 50 phones."
 }
     </script>
     <script type="application/ld+json">
@@ -67,7 +67,7 @@
       "@type": "ListItem",
       "position": 1,
       "name": "PhoneHome",
-      "item": "https://phonehome.pages.dev/trial.html"
+      "item": "https://phonehome.pages.dev/"
     },
     {
       "@type": "ListItem",
@@ -102,9 +102,7 @@
       </a>
       <nav class="site-nav" aria-label="Storefront">
         <a href="/">Home</a>
-        <a href="/trial.html">Trial</a>
         <a href="/compare.html">Compare</a>
-        <a href="/buy.html">License</a>
         <a href="/downloads.html">Downloads</a>
         <a href="/privacy.html" aria-current="page">Privacy</a>
         <a href="/support.html">Support</a>
@@ -114,7 +112,7 @@
     <main class="site-main">
       <p class="eyebrow">Policy</p>
       <h1 class="page-title">Privacy</h1>
-      <p class="meta">Last updated: October 2, 2026</p>
+      <p class="meta">Last updated: December 22, 2026</p>
 
       <div class="card">
         <p class="fine" style="margin-top: 0">
@@ -124,14 +122,14 @@
             ><span class="mothership-glyph" aria-hidden="true"></span><strong>Mothership</strong></span
           >
           server — one you run yourself, or one run by someone you know and trust, like a family
-          member or close friend. PhoneHome the company sells the license and relays
+          member or close friend. PhoneHome the company makes the software and relays
           iPhone ring notifications; it does not sell ads, sell data, or mine call content.
         </p>
         <p class="fine">Three different places hold data, and this page covers each separately:</p>
         <ul class="fine">
           <li>
-            <strong>PhoneHome (the company)</strong> — billing, licensing, and push relay. No family
-            contacts, call logs, voicemail, or audio.
+            <strong>PhoneHome (the company)</strong> — the push relay. No family contacts, call
+            logs, voicemail, or audio.
           </li>
           <li>
             <strong>Your Mothership (the host)</strong> — accounts, allowlists, call history,
@@ -229,13 +227,12 @@
             <span class="never-icon" aria-hidden="true"></span>
             <div>
               <strong>No card numbers</strong>
-              <span class="never-why">Payments go straight to Stripe. We never see your card.</span>
+              <span class="never-why">Nothing is sold on this site, so we never ask for one.</span>
             </div>
           </li>
         </ul>
         <p class="never-foot">
-          On a managed Mothership we run your family’s server for you, but we still never read,
-          mine, or share what’s on it. Curious what we <em>do</em> keep?
+          Curious what we <em>do</em> keep?
           <a href="#phonehome-collects">See section 1</a>. Want to see how other kid phones
           compare? <a href="/compare.html#privacy-compared">Privacy, compared</a>.
         </p>
@@ -244,32 +241,32 @@
       <section class="prose-section" id="phonehome-collects">
         <h2>1. What PhoneHome (the company) collects</h2>
         <p>
-          PhoneHome is sold by <strong>Trevor Larsen Marketing LLC</strong> (“PhoneHome,” “we,”
-          “us”). We collect only what we need to sell licenses and deliver iPhone calls:
+          PhoneHome is made by <strong>Trevor Larsen Marketing LLC</strong> (“PhoneHome,” “we,”
+          “us”). We collect only what we need to deliver iPhone calls:
         </p>
         <ul>
           <li>
-            <strong>Purchase and license records.</strong> When you buy a host license or a managed
-            Mothership, we keep your billing email, Stripe customer and subscription IDs, your
-            Mothership’s instance ID, the signed license and its expiry, plan limits, and any promo
-            or referral code (plus referral credits). Card numbers go to Stripe and are never seen
-            or stored by us.
+            <strong>Records of earlier purchases.</strong> Host licenses were sold until December
+            22, 2026. For those purchases we keep the billing email, Stripe customer and
+            subscription IDs, the Mothership’s instance ID, and the license and its expiry. Card
+            numbers went to Stripe and were never seen or stored by us. Nothing is sold now.
           </li>
           <li>
-            <strong>Push relay.</strong> To make an iPhone ring, your Mothership sends our push
-            gateway the phone’s Apple push token, a call ID, and the caller’s display name. We pass
-            it to Apple and do not store it. Short operational logs record the Mothership instance
+            <strong>Push relay.</strong> To make an iPhone ring, your Mothership sends our push gateway the phone’s Apple push token, a call ID, and the caller’s details encrypted with a key the phone makes for that one Mothership (never given to PhoneHome, the relay, or Apple), so the relay and Apple can’t read who is calling. Phones on older app versions get a generic name instead of the caller’s. We pass it to Apple and do not store it. Short operational logs record the Mothership instance
             ID, call ID, the last 8 characters of the push token, and whether delivery worked. The
             gateway never receives call audio, call setup (SDP), or encryption keys.
           </li>
           <li>
-            <strong>Support.</strong> If you email us, we keep that conversation. Support bundles
-            from a managed Mothership are redacted of passwords and keys.
+            <strong>Control server.</strong> A self-hosted Mothership contacts our control server
+            only to get short-lived push-relay tokens, sending its instance ID. No family names,
+            contacts, or call data are sent.
           </li>
           <li>
-            <strong>This website.</strong> No ads, analytics trackers, or tracking cookies. The
-            optional email on the trial page is saved only in your own browser and is not sent to
-            us. Pages are hosted on Cloudflare and downloads come from GitHub, which keep their own
+            <strong>Support.</strong> If you email us, we keep that conversation.
+          </li>
+          <li>
+            <strong>This website.</strong> No ads, analytics trackers, or tracking cookies. Pages
+            are hosted on Cloudflare and downloads come from GitHub, which keep their own
             standard request logs.
           </li>
         </ul>
@@ -280,8 +277,7 @@
           <li>Call history, voicemail, greetings, or any call audio</li>
         </ul>
         <p>
-          License checks happen on your Mothership against a signed key, offline. Your Mothership
-          does not report usage back to us.
+          Your Mothership does not report calls, contacts, or usage to us. It contacts our control server only for push-relay tokens, so closed iPhones can ring. For each Mothership that uses the push relay, the control server keeps its instance ID, when it first asked for a relay token, and when it last asked — no IP addresses, emails, or family data. Email us to delete the record.
         </p>
       </section>
 
@@ -310,20 +306,11 @@
           <li>iPhone push tokens, so calls can ring the right phone</li>
           <li>Analog adapter (house phone) settings and credentials, if you use them</li>
         </ul>
-        <p><strong>Who can see it depends on where it runs:</strong></p>
-        <ul>
-          <li>
-            <strong>Self-hosted</strong> (Home Assistant add-on, Docker, your own PC): the data is
-            on your hardware. PhoneHome has no access to it.
-          </li>
-          <li>
-            <strong>Managed Mothership:</strong> PhoneHome runs a separate, isolated server and
-            database just for your family, on your behalf. We access it only to operate, back up,
-            upgrade, or support it. Backups are encrypted before they leave that server. When you
-            cancel, you can get an export, and we delete the server and its backups after the
-            retention window.
-          </li>
-        </ul>
+        <p>
+          <strong>Who can see it:</strong> the Mothership runs on a computer or server that you (or
+          the person you trust) control — a Home Assistant add-on, Docker, your own PC, or a rented
+          server. PhoneHome has no access to it and does not offer managed hosting.
+        </p>
       </section>
 
       <section class="prose-section">
@@ -365,8 +352,7 @@
         </p>
         <ul>
           <li><strong>Nothing pooled:</strong> your contacts and call history never sit next to strangers’ in one big database.</li>
-          <li><strong>Little to steal from us:</strong> we hold license and billing records, not your family’s calls.</li>
-          <li><strong>Managed Motherships stay separate too:</strong> each family gets its own isolated server and database, never a shared one.</li>
+          <li><strong>Little to steal from us:</strong> we hold push-relay instance IDs and records of earlier purchases, not your family’s calls.</li>
         </ul>
         <p>
           No server is breach-proof. The operator should keep the Mothership updated, use a strong
@@ -405,7 +391,8 @@
             >
           </li>
           <li>
-            To access or delete your purchase records with PhoneHome, email us at the address below
+            To access or delete a record of an earlier purchase, or your Mothership’s push-relay
+            record, email us at the address below
           </li>
         </ul>
       </section>
@@ -450,9 +437,9 @@
         <div class="related-grid">
           <a class="related-link" href="/compare.html#privacy-compared"><b>Privacy, compared</b><span>Competitors’ policies, in their own words.</span></a>
           <a class="related-link" href="/compare.html#what-phonehome-isnt"><b>What PhoneHome isn’t</b><span>Honest limits — and who to pick instead.</span></a>
-          <a class="related-link" href="/terms.html"><b>Terms of Service</b><span>The plain rules for the license and the app.</span></a>
+          <a class="related-link" href="/terms.html"><b>Terms of Service</b><span>The plain rules for the Mothership and the app.</span></a>
           <a class="related-link" href="/support.html"><b>Support</b><span>Setup help, common fixes, and how to reach us.</span></a>
-          <a class="related-link" href="/trial.html"><b>Start the free trial</b><span>30 days, full features, no card needed to try.</span></a>
+          <a class="related-link" href="/downloads.html"><b>Download the Mothership</b><span>Free. Mac, Windows, Linux, Home Assistant, or Docker.</span></a>
         </div>
       </nav>
     </main>
@@ -466,10 +453,8 @@
         <nav aria-label="Product">
           <p class="footer-h">Product</p>
           <a href="/">Home</a>
-          <a href="/trial.html">Free trial</a>
           <a href="/compare.html">Compare</a>
           <a href="/compare.html#what-it-costs">Savings</a>
-          <a href="/buy.html">Host license</a>
           <a href="/downloads.html">Downloads</a>
         </nav>
         <nav aria-label="Trust and legal">
@@ -489,8 +474,8 @@
         </nav>
       </div>
       <p class="footer-transparency">
-        PhoneHome is sold by Trevor Larsen Marketing LLC. The host pays $25/year (USD) after a
-        30-day free trial; families who join pay nothing. No ads, no tracking, no call recording —
+        PhoneHome is made by Trevor Larsen Marketing LLC. The Mothership and the web app are free, and
+        families who join pay nothing. No ads, no tracking, no call recording —
         your family’s calls live on a Mothership you or someone you trust runs.
       </p>
       <p class="footer-tm">

@@ -228,15 +228,9 @@ import {
   previewImageUrl,
 } from "./invitePreview.js";
 import { getMothershipStats } from "./mothershipLimits.js";
-import {
-  activateHostLicense,
-  bootstrapHostLicenseFromEnv,
-  ensureTrialStarted,
-  ensureHostInstanceId,
-  getHostLicenseStatus,
-  hostLicenseAllowsCalls,
-  isHostLicenseExemptPath,
-} from "./hostLicense.js";
+import { ensureHostInstanceId } from "./instanceIdentity.js";
+import { configureControlPlane } from "./controlPlaneClient.js";
+import { callPushPayload, GENERIC_PUSH_CALLER, parsePushKey, sealPushFields } from "./pushCrypto.js";
 import { applyHostNetwork, readHostNetworkConfig } from "./hostNetworkSetup.js";
 import { departHousehold, exportHouseholdForMigrate, importHouseholdFromMigrate } from "./migrateMothership.js";
 import {
@@ -277,10 +271,13 @@ import {
   listIosVoipReceivingLineIds,
   listIosAlertTokensForLine,
   listIosVoipTokensForLine,
+  prunePushKeys,
+  pushKeyForToken,
   replaceAndroidTokenLines,
   replaceIosAlertTokenLines,
   replaceIosVoipTokenLines,
   setPushDeviceApnsEnv,
+  upsertPushKey,
 } from "./pushDevices.js";
 import {
   apnsEnvName,
@@ -295,7 +292,6 @@ import {
   sendIosVoipPush,
 } from "./pushGatewayClient.js";
 import { fcmConfigured, sendFcmCall, sendFcmVoicemail } from "./fcmPush.js";
-import { refreshManagedEntitlements } from "./managedEntitlements.js";
 import { iceServers } from "./iceServers.js";
 
 /**
@@ -340,14 +336,6 @@ const WEB_DIR = path.join(ROOT, "web", "public");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = openDb(DB_PATH);
 const boot = bootstrapAdmin(db);
-void refreshManagedEntitlements().catch((error) => {
-  console.warn(`[control] initial entitlement refresh failed: ${(error as Error).message}`);
-});
-setInterval(() => {
-  void refreshManagedEntitlements().catch((error) => {
-    console.warn(`[control] entitlement refresh failed: ${(error as Error).message}`);
-  });
-}, 60_000).unref();
 const ataHostSync = syncAtaPublicSipHostsFromEnv(db);
 if (ataHostSync > 0) {
   console.log(`Synced ${ataHostSync} ATA sip_server row(s) to mothership host`);
@@ -425,12 +413,17 @@ function requireUser(req: express.Request, res: express.Response) {
   return user;
 }
 
-ensureTrialStarted(DATA_DIR);
-bootstrapHostLicenseFromEnv(DATA_DIR);
+ensureHostInstanceId(DATA_DIR);
+configureControlPlane(DATA_DIR);
+try {
+  prunePushKeys(db);
+} catch (e) {
+  console.warn(`[push] key prune skipped: ${(e as Error).message}`);
+}
 ensurePeerServerSchema(db);
 
+// Health stays public.
 app.get("/api/health", (_req, res) => {
-  const license = getHostLicenseStatus(DATA_DIR);
   res.json({
     ok: true,
     service: "phonehome",
@@ -439,11 +432,6 @@ app.get("/api/health", (_req, res) => {
     /** True when this Mothership can attempt HT801 LAN push — not the parent app client. */
     ataLanPush: ataLanPushEnabled(),
     mothership: getMothershipStats(db),
-    license: {
-      state: license.state,
-      daysLeft: license.daysLeft,
-      instanceId: license.instanceId,
-    },
   });
 });
 
@@ -462,9 +450,12 @@ function isLoopbackRequest(req: express.Request): boolean {
   );
 }
 
+function mothershipInitialized(): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM sessions LIMIT 1`).get());
+}
+
 app.get("/api/bootstrap", (req, res) => {
-  const initialized = Boolean(db.prepare(`SELECT 1 FROM sessions LIMIT 1`).get());
-  const license = getHostLicenseStatus(DATA_DIR);
+  const initialized = mothershipInitialized();
   let setupCode: string | null = null;
   // Loopback only — never expose the host setup code on a public hostname.
   if (!initialized && isLoopbackRequest(req)) {
@@ -486,7 +477,6 @@ app.get("/api/bootstrap", (req, res) => {
         ? "Enter the Mothership setup code to claim this server as the host."
         : "Use the printed setup code from server logs / HOST_CODE.txt on first boot",
     setupCode,
-    license,
     network,
   });
 });
@@ -543,38 +533,6 @@ app.post("/api/host/network", async (req, res) => {
   } catch (e) {
     res.status(500).json({ error: (e as Error).message || "Could not save network settings" });
   }
-});
-
-app.get("/api/license", (_req, res) => {
-  res.json(getHostLicenseStatus(DATA_DIR));
-});
-
-app.post("/api/license/activate", (req, res) => {
-  const blob = String(req.body?.license || req.body?.key || "").trim();
-  if (!blob) return res.status(400).json({ error: "license required" });
-  const result = activateHostLicense(DATA_DIR, blob);
-  if (!result.ok) return res.status(400).json({ error: result.error });
-  res.json(result.status);
-});
-
-app.use((req, res, next) => {
-  if (isHostLicenseExemptPath(req.path)) return next();
-  const license = getHostLicenseStatus(DATA_DIR);
-  if (hostLicenseAllowsCalls(license)) return next();
-  if (req.method === "GET" || req.method === "HEAD") {
-    // Allow read-only parent UI data while locked so hosts see the paywall.
-    if (
-      req.path === "/api/households" ||
-      req.path.startsWith("/api/households/") ||
-      req.path.startsWith("/api/mothership")
-    ) {
-      return next();
-    }
-  }
-  return res.status(402).json({
-    error: "host_license_locked",
-    license,
-  });
 });
 
 // 6-digit invite / guardian codes are guessable without a cap (~10⁶ space).
@@ -3548,6 +3506,20 @@ function authorizeLinePushRegistration(
 }
 
 /**
+ * Store the device's push payload key (pushCrypto.ts) for its token. Returns
+ * whether pushes to this token will be end-to-end encrypted. Never logged.
+ */
+function rememberDevicePushKey(token: string | undefined, rawKey: unknown): boolean {
+  if (!token) return false;
+  const key = parsePushKey(rawKey);
+  if (key) {
+    upsertPushKey(db, token, key);
+    return true;
+  }
+  return Boolean(pushKeyForToken(db, token));
+}
+
+/**
  * iOS PushKit token registration.
  *
  * The requested line proves the session can operate PhoneHome, but it is not
@@ -3558,7 +3530,12 @@ function authorizeLinePushRegistration(
 app.post("/api/devices/voip-token", (req, res) => {
   const user = requireUser(req, res);
   if (!user) return;
-  const body = (req.body || {}) as { lineId?: string; voipToken?: string; platform?: string };
+  const body = (req.body || {}) as {
+    lineId?: string;
+    voipToken?: string;
+    platform?: string;
+    pushKey?: string;
+  };
   const lineId = String(body.lineId || "").trim();
   const voipToken = String(body.voipToken || "").trim();
   if (!lineId || !voipToken) return res.status(400).json({ error: "lineId and voipToken required" });
@@ -3566,10 +3543,11 @@ app.post("/api/devices/voip-token", (req, res) => {
   try {
     const lineIds = listIosVoipReceivingLineIds(db, user.id);
     const rows = replaceIosVoipTokenLines(db, { userId: user.id, lineIds, voipToken });
+    const pushEncryption = rememberDevicePushKey(rows[0]?.voip_token, body.pushKey);
     console.log(
-      `[push] ios voip token lines=${lineIds.join(",")} requested=${lineId} user=${user.id} …${rows[0]!.voip_token.slice(-8)}`
+      `[push] ios voip token lines=${lineIds.join(",")} requested=${lineId} user=${user.id} …${rows[0]!.voip_token.slice(-8)} e2e=${pushEncryption}`
     );
-    res.json({ ok: true, platform: "ios", lineId: lineIds[0], lineIds });
+    res.json({ ok: true, platform: "ios", lineId: lineIds[0], lineIds, pushEncryption });
   } catch (e) {
     res.status(400).json({ error: (e as Error).message });
   }
@@ -3582,7 +3560,7 @@ app.post("/api/devices/voip-token", (req, res) => {
 app.post("/api/devices/fcm-token", (req, res) => {
   const user = requireUser(req, res);
   if (!user) return;
-  const body = (req.body || {}) as { lineId?: string; fcmToken?: string };
+  const body = (req.body || {}) as { lineId?: string; fcmToken?: string; pushKey?: string };
   const lineId = String(body.lineId || "").trim();
   const fcmToken = String(body.fcmToken || "").trim();
   if (!lineId || !fcmToken) return res.status(400).json({ error: "lineId and fcmToken required" });
@@ -3590,10 +3568,11 @@ app.post("/api/devices/fcm-token", (req, res) => {
   try {
     const lineIds = listIosVoipReceivingLineIds(db, user.id);
     const rows = replaceAndroidTokenLines(db, { userId: user.id, lineIds, fcmToken });
+    const pushEncryption = rememberDevicePushKey(rows[0]?.voip_token, body.pushKey);
     console.log(
       `[push] android fcm token lines=${lineIds.join(",")} requested=${lineId} user=${user.id} …${rows[0]!.voip_token.slice(-8)}`
     );
-    res.json({ ok: true, platform: "android", lineId: lineIds[0], lineIds });
+    res.json({ ok: true, platform: "android", lineId: lineIds[0], lineIds, pushEncryption });
   } catch (e) {
     res.status(400).json({ error: (e as Error).message });
   }
@@ -3631,7 +3610,12 @@ app.delete("/api/devices/voip-token", (req, res) => {
 app.post("/api/devices/apns-token", (req, res) => {
   const user = requireUser(req, res);
   if (!user) return;
-  const body = (req.body || {}) as { lineId?: string; apnsToken?: string; platform?: string };
+  const body = (req.body || {}) as {
+    lineId?: string;
+    apnsToken?: string;
+    platform?: string;
+    pushKey?: string;
+  };
   const lineId = String(body.lineId || "").trim();
   const apnsToken = String(body.apnsToken || "").trim();
   if (!lineId || !apnsToken) return res.status(400).json({ error: "lineId and apnsToken required" });
@@ -3639,10 +3623,11 @@ app.post("/api/devices/apns-token", (req, res) => {
   try {
     const lineIds = listIosVoipReceivingLineIds(db, user.id);
     const rows = replaceIosAlertTokenLines(db, { userId: user.id, lineIds, apnsToken });
+    const pushEncryption = rememberDevicePushKey(rows[0]?.voip_token, body.pushKey);
     console.log(
-      `[push] ios alert token lines=${lineIds.join(",")} requested=${lineId} user=${user.id} …${rows[0]!.voip_token.slice(-8)}`
+      `[push] ios alert token lines=${lineIds.join(",")} requested=${lineId} user=${user.id} …${rows[0]!.voip_token.slice(-8)} e2e=${pushEncryption}`
     );
-    res.json({ ok: true, platform: "ios-alert", lineId: lineIds[0], lineIds });
+    res.json({ ok: true, platform: "ios-alert", lineId: lineIds[0], lineIds, pushEncryption });
   } catch (e) {
     res.status(400).json({ error: (e as Error).message });
   }
@@ -4412,13 +4397,15 @@ async function wakeIosCallee(opts: {
   callId: string;
   callerName: string;
 }): Promise<void> {
-  const payload = {
+  const fields = {
     callId: opts.callId,
     handle: opts.fromLineId,
     callerName: opts.callerName,
     fromLineId: opts.fromLineId,
     toLineId: opts.toLineId,
   };
+  // Per device: ciphertext when the app registered a key, else ids + generic name.
+  const payloadFor = (token: string) => callPushPayload(fields, pushKeyForToken(db, token));
   // VoIP if this line registered a CallKit token; otherwise alert APNs.
   // IOS_CALLKIT=0 is a hub kill switch (alert only).
   const voipTokens = filterIosWakeTokensExcludingCallerLine(
@@ -4428,7 +4415,7 @@ async function wakeIosCallee(opts: {
   );
   if (shouldSendVoipPush(voipTokens.length > 0)) {
     for (const t of voipTokens.slice(0, 3)) {
-      const result = await sendIosVoipPush(t.voip_token, payload, t.apns_env);
+      const result = await sendIosVoipPush(t.voip_token, payloadFor(t.voip_token), t.apns_env);
       rememberApnsTokenResult(t, result);
     }
     return;
@@ -4443,12 +4430,13 @@ async function wakeIosCallee(opts: {
     return;
   }
   for (const t of alertTokens.slice(0, 3)) {
+    // Alert text is shown by iOS as-is, so it never names the caller.
     const result = await sendIosAlertPush(
       t.voip_token,
       {
-        ...payload,
+        ...payloadFor(t.voip_token),
         title: "PhoneHome",
-        body: `Call from ${opts.callerName}`,
+        body: "Incoming call",
       },
       t.apns_env
     );
@@ -4468,10 +4456,11 @@ async function wakeAndroidCallee(opts: {
     opts.fromLineId
   );
   if (!tokens.length) return;
+  // Android shell cannot decrypt yet: keep routing ids, never send names to FCM.
   const payload = {
     callId: opts.callId,
     handle: opts.fromLineId,
-    callerName: opts.callerName,
+    callerName: GENERIC_PUSH_CALLER,
     fromLineId: opts.fromLineId,
     toLineId: opts.toLineId,
   };
@@ -5291,16 +5280,24 @@ async function notifyIosVoicemailLeft(opts: {
     return;
   }
   for (const t of tokens.slice(0, 3)) {
+    const key = pushKeyForToken(db, t.voip_token);
+    const fields = {
+      handle: opts.fromLineId || opts.toLineId,
+      callerName: who,
+      fromLineId: opts.fromLineId || "",
+      toLineId: opts.toLineId,
+    };
+    // Encrypted for keyed devices; older apps get ids and a generic label.
+    const content = key
+      ? sealPushFields(key, opts.voicemailId, fields)
+      : { ...fields, callerName: "Someone" };
     const result = await sendIosAlertPush(
       t.voip_token,
       {
         callId: opts.voicemailId,
-        handle: opts.fromLineId || opts.toLineId,
-        callerName: who,
-        fromLineId: opts.fromLineId || "",
-        toLineId: opts.toLineId,
+        ...content,
         title: "PhoneHome",
-        body: `${who} left a message`,
+        body: "New voicemail",
         type: "voicemail",
         badge: Math.max(0, Number(opts.unreadCount) || 0),
       },
@@ -5326,7 +5323,8 @@ async function notifyAndroidVoicemailLeft(opts: {
   for (const t of tokens.slice(0, 3)) {
     const result = await sendFcmVoicemail(t.voip_token, {
       voicemailId: opts.voicemailId,
-      fromLabel: opts.fromLabel,
+      // No names to FCM until the Android shell decrypts payloads.
+      fromLabel: "Someone",
       fromLineId: opts.fromLineId || "",
       toLineId: opts.toLineId,
       unreadCount: opts.unreadCount,

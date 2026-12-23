@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/write-service-urls.mjs",
     "start": "node dist/index.js",
     "start:dev": "tsx src/index.ts",
     "start:prod": "node dist/index.js",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --import ./test/daytime-clock.mjs --test src/**/*.test.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

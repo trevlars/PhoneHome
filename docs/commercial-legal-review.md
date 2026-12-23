@@ -1,24 +1,27 @@
 # Commercial legal review gate
 
-This is an engineering checklist, not legal advice. Public paid signup remains
-blocked until qualified counsel approves the final customer-facing documents
-and child-privacy flow.
+This is an engineering checklist, not legal advice. Nothing is sold on the
+website: the Mothership and the web app are free, managed hosting is not
+offered, and the planned one-time extras would be sold only through the App
+Store and Google Play ([`pricing.md`](./pricing.md)). Counsel still needs to
+approve the customer-facing documents and the child-privacy flow, and must review
+the in-app purchase terms before any are sold.
 
 ## Required documents
 
-- Managed Mothership Terms of Service
-- Privacy Policy covering PhoneHome as managed service provider
+- Terms of Service for the free Mothership and the apps
+- Privacy Policy covering PhoneHome's push relay and control plane
 - COPPA parental notice/consent and deletion process
 - Data Processing Addendum where applicable
 - Acceptable Use Policy
-- Subscription renewal, cancellation, refund, and failed-payment/grace policy
+- In-app purchase terms (when built): what is sold, Family Sharing, refunds through the stores
+- Handling of host licenses sold before 2026-12-22 (records kept; questions go to support)
 - Security and incident-notification commitments
 - Operator/PhoneHome support responsibility split
 
 ## Required statements
 
-- The iOS/PWA client is free; the subscription pays for managed Mothership
-  infrastructure and support.
+- The Mothership and the web app are free; calls never depend on payment.
 - Circle payments are directly between an operator and relatives. PhoneHome
   does not process them or take a percentage.
 - PhoneHome Stage 1 does not connect to PSTN and cannot place 911 or other
@@ -37,12 +40,14 @@ privacy nutrition labels, `privacy.html`, and the actual data flow:
 
 - Mothership: family accounts, contacts, call metadata, voicemail, device tokens.
 - Push gateway: transient device token and minimal wake metadata.
-- Control plane: operator email, Stripe/customer/subscription identifiers,
-  instance status, and entitlements.
-- Stripe and Apple receive only the data required for their respective services.
+- Control plane: Mothership instance id and first/last push-token time. Older
+  databases also keep the records of host licenses sold before 2026-12-22
+  (billing email, Stripe customer/subscription ids, license expiry).
+- Apple (and, for future in-app purchases, Google) receive only the data
+  required for their services.
 
-Do not enable public paid signup or describe these documents as approved until
-the reviewer and approval date are recorded here.
+Do not sell in-app extras or describe these documents as approved until the
+reviewer and approval date are recorded here.
 
 ## Draft customer pages (engineering)
 
@@ -51,7 +56,7 @@ Storefront drafts pending counsel approval (do not claim “counsel-approved” 
 - [`web/src/terms.html`](../web/src/terms.html) → https://phonehome.pages.dev/terms.html
 - [`web/src/refund.html`](../web/src/refund.html) → https://phonehome.pages.dev/refund.html
 - [`web/src/privacy.html`](../web/src/privacy.html) (indexable)
-- Support contact: `support@example.com` (also Stripe business support email)
+- Support contact: `support@example.com`
 
 ## Approval record
 

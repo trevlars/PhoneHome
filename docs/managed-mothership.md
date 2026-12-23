@@ -1,48 +1,42 @@
-# Managed Mothership
+# Managed Mothership (not offered)
 
-> **Not the primary product SKU.** Most families should **self-host** (HAOS / Docker)
-> with a **30-day trial → $25/year** signed host license — see [`host-license.md`](./host-license.md).
-> This doc describes an optional PhoneHome-operated VPS path (higher price, ops-heavy).
-> Reuse the control plane for host-license Stripe signing; do not market managed VPS as the default story.
+> **PhoneHome does not offer managed hosting.** The control plane's Stripe
+> subscription and provisioning flow was removed on 2026-12-22 with the rest of
+> billing ([`pricing.md`](./pricing.md)). It could not work without Stripe:
+> organizations were only ever created by Stripe webhooks, and instances only for
+> an active subscription. Removed with it: plans and entitlements, the
+> provisioning webhook, the admin instance endpoints, and
+> `/v1/instances/:id/entitlements` (Motherships no longer poll it).
+>
+> What remains below is the single-VPS deployment in
+> [`deploy/managed/`](../deploy/managed/). Anyone can use it to run their own
+> Mothership on a rented server. It is free, like every Mothership.
 
-One managed customer gets one isolated cloud VPS and one PhoneHome database.
-Pods are households inside that customer’s extended-family network; unrelated
-customers never share a Mothership process, SQLite database, TURN credentials,
-SIP credentials, or backup.
+One VPS runs one Mothership and one PhoneHome database. Pods are households
+inside that family network; unrelated families never share a Mothership process,
+SQLite database, TURN credentials, SIP credentials, or backup.
 
-## Commercial boundary
+## Boundaries
 
-- The Mothership operator pays PhoneHome for managed infrastructure.
-- The free iOS/PWA client connects to that operator’s HTTPS URL.
+- The free iOS/PWA client connects to the operator's HTTPS URL.
 - Optional Circle billing remains between the operator and their relatives.
   PhoneHome does not process or take a cut of those payments.
 - Stage 1 has no PSTN or emergency calling. PhoneHome must not be presented as a
   911-capable telephone replacement.
+- Line and Pod limits come from `MOTHERSHIP_MAX_*` in `deploy/managed/.env`.
+- Closed iPhones ring through the free push relay, like any self-hosted
+  Mothership: set `CONTROL_PLANE_URL` and `PUSH_GATEWAY_URL` in
+  `deploy/managed/.env`. No Apple key or instance secret is needed for that;
+  `MOTHERSHIP_INSTANCE_ID`/`MOTHERSHIP_INSTANCE_SECRET` are only for a hub whose
+  id and secret the gateway's operator added to `MOTHERSHIP_INSTANCE_SECRETS`.
 
-## Subscription and provisioning flow
-
-1. The operator selects a configured Stripe price and completes hosted Checkout.
-2. The control plane verifies the signed Stripe webhook and records only billing
-   identity, subscription, instance, and entitlement metadata.
-3. A new instance receives a one-time 32-byte secret. The database stores only
-   a scrypt verifier.
-4. The control plane dispatches a signed provisioning webhook. Cloud automation
-   creates the tenant VPS, writes its instance credentials, and returns the
-   public URL through the admin status endpoint.
-5. The Mothership polls its entitlements. Explicit host environment limits
-   override managed limits; a temporary control-plane outage never interrupts
-   existing calls.
-
-Circle billing stays in the tenant database and never enters Stripe or the
-central control database.
-
-Central services run from
+PhoneHome's own central services (push gateway and control plane) run from
 [`deploy/managed-services/docker-compose.yml`](../deploy/managed-services/docker-compose.yml).
 The APNs key is mounted only into the push gateway.
 
 ## Tenant topology
 
-The first managed deployment uses one Ubuntu/Debian VPS:
+The deployment uses one Ubuntu/Debian VPS:
 
 | Service | Exposure |
 | --- | --- |
@@ -165,20 +159,21 @@ call content, and full SIP contact addresses.
 
 ## Incident and deletion procedure
 
-1. Suspend new provisioning in the control plane; do not interrupt an active
-   family call solely because billing or control services are unavailable.
+1. Do not interrupt an active family call solely because control or push
+   services are unavailable.
 2. Preserve an encrypted tenant backup and record the deployed commit.
 3. Rotate the instance secret, TURN credential, bridge secret, FreePBX sync
    token, SIP credentials, and any exposed provider credentials.
 4. Restore to a clean VPS and verify the complete softphone/analog matrix.
-5. For cancellation, provide the operator’s encrypted export, revoke central
-   push/control credentials, delete cloud snapshots after the retention window,
-   then mark the instance `deleted`. Never recycle its hostname or secrets.
+5. To retire a VPS, keep the operator’s encrypted export, remove its instance
+   secret from the gateway’s `MOTHERSHIP_INSTANCE_SECRETS` if it had one, and
+   delete cloud snapshots after the retention window. Never recycle its hostname
+   or secrets.
 
 ## Security invariants
 
 - Family databases and secrets stay on their tenant VPS.
-- The central control plane stores subscription and instance metadata only.
+- The central control plane stores push-relay instance ids and timestamps only.
 - The push gateway receives minimal wake metadata, never SDP or media.
 - SIP passwords, APNs credentials, SRTP material, and SDP crypto lines are
   never included in support logs or backups outside the encrypted tenant set.

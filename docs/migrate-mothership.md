@@ -1,23 +1,22 @@
 # Move my household to a new Mothership
 
-Common path: Parent B joins **Friend A’s** mothership (account + kid + maybe HT801). Later B wants **their own** mothership ($25/year or trial) but still needs to call A’s family.
+Common path: Parent B joins **Friend A’s** mothership (account + kid + maybe HT801). Later B wants **their own** mothership (free) but still needs to call A’s family.
 
 **In-app:** every signed-in parent gets **Parent → Start your own Mothership** — a stateful stepper (pack → get hub → connect → restore → house phones → leave → cousins). Operators keep peering under **Parent → Mothership** as well.
 
-**Pitch:** your own hub is ~$25/yr (or $20 year one with `OWNMS5`) for the whole mesh — softphones free, any thrift/vintage/cordless RJ11 via HT801 — vs Tin Can’s ~$135 device + Party Line, or kid-watch monthly plans. Storefront: [`/compare.html`](https://phonehome.pages.dev/compare.html).
+**Pitch:** your own hub is free for the whole mesh — softphones free, any thrift/vintage/cordless RJ11 via HT801 — vs Tin Can’s ~$135 device + Party Line, or kid-watch monthly plans. Storefront: [`/compare.html`](https://phonehome.pages.dev/compare.html).
 
 **Peering** ([`family-mesh.md`](./family-mesh.md) Stage 3) is still required for cross-hub Circles after the split. Restore alone does **not** invent `peer:` allowlist rows until a peer exists.
 
 ## Pricing (spinoff)
 
-- First year **$20** via promo code **`OWNMS5`** (or a friend’s `?ref=` link — same $5 off from $25 list).
-- Referring host gets a **$3 Stripe customer credit** toward their next renewal when the referred checkout completes.
-- Storefront: `https://phonehome.pages.dev/buy.html?promo=OWNMS5&source=spinoff` or `?ref=PHXXXX`.
+- The new Mothership is free, like every Mothership: no promo code, referral code, or checkout ([`pricing.md`](./pricing.md)).
+- Downloads: `https://phonehome.pages.dev/downloads.html`.
 
 ## Automagic path (happy)
 
 1. **Pack my Pod** on hub A — `POST /api/households/:id/migrate/export` (export **v2**). The app saves a **device transfer** (`ph_migrate_transfer_v1`: export + `fromUrl` + household id) in iOS UserDefaults / web `localStorage` so **Change Mothership** does not lose it.
-2. **Get your Mothership** — trial / buy (`OWNMS5`). Softphones free; ATA kids get **fresh** config on B (no SIP password migration).
+2. **Get your Mothership** — download it (free). Softphones free; ATA kids get **fresh** config on B (no SIP password migration).
 3. **Connect** — Change Mothership to B’s HTTPS URL; transfer stays on the device.
 4. **Restore my Pod** on B — `POST /api/migrate/import` with `{ export }`:
    - Creates / uses the acting parent’s owned household

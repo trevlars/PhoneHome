@@ -416,5 +416,50 @@ class DbCopiesTest(unittest.TestCase):
         self.assertTrue(MOD.check_db_copies({})[0].text.startswith("A copy of the family database has sat"))
 
 
+class BackupSpaceTest(unittest.TestCase):
+    LOG = (
+        "2026-12-22 01:30:05 INFO: creating vzdump archive "
+        "'/mnt/disk/backups/dump/vzdump-lxc-121-2026_12_22-01_30_04.tar.zst'\n"
+        "2026-12-22 01:31:09 INFO: archive file size: 4.84GB\n"
+        "2026-12-22 01:31:10 INFO: Finished Backup of VM 121 (00:01:06)\n"
+    )
+
+    def test_archive_path_and_size_come_from_the_vzdump_log(self) -> None:
+        path, size = MOD.archive_info(self.LOG)
+        self.assertEqual(path, "/mnt/disk/backups/dump/vzdump-lxc-121-2026_12_22-01_30_04.tar.zst")
+        self.assertEqual(size, int(4.84 * 1024 ** 3))
+        self.assertEqual(MOD.archive_info("archive file size: 812MB\ncreating vzdump archive '/a/b.tar.zst'")[1], 812 * 1024 ** 2)
+        self.assertIsNone(MOD.archive_info("INFO: starting new backup job"))
+
+    def test_alerts_only_when_fewer_than_three_nights_fit(self) -> None:
+        gb = 1024 ** 3
+        self.assertIsNone(MOD.backup_space_problem(74 * gb, 6 * gb))
+        self.assertIsNone(MOD.backup_space_problem(18 * gb, 6 * gb))
+        problem = MOD.backup_space_problem(13 * gb, 6 * gb)
+        self.assertEqual(problem.key, "backup-space")
+        self.assertIn("room for about 2 more nights", problem.text)
+        self.assertIn("about 1 more night of", MOD.backup_space_problem(7 * gb, 6 * gb).text)
+        self.assertIsNone(MOD.backup_space_problem(1 * gb, 0))
+
+
+class RestoreTestTest(unittest.TestCase):
+    NOW = 1_800_000_000.0
+
+    def result(self, ok: bool, days_ago: float, detail: str = "missing /etc/freepbx.conf") -> str:
+        import json
+        rows = [{"ct": "122", "ok": True, "detail": "databases intact"}, {"ct": "121", "ok": ok, "detail": detail}]
+        return json.dumps({"at": self.NOW - days_ago * 86400, "ok": ok, "results": rows})
+
+    def test_a_recent_pass_is_quiet(self) -> None:
+        self.assertIsNone(MOD.restore_problem(self.result(True, 6.9), self.NOW))
+
+    def test_never_ran_failed_stale_and_unreadable_alert(self) -> None:
+        self.assertIn("never run", MOD.restore_problem(None, self.NOW).text)
+        failed = MOD.restore_problem(self.result(False, 1), self.NOW)
+        self.assertEqual(failed.text, "The weekly backup restore test failed. container 121: missing /etc/freepbx.conf.")
+        self.assertIn("last passed 9 days ago", MOD.restore_problem(self.result(True, 9.2), self.NOW).text)
+        self.assertIn("unreadable", MOD.restore_problem("{", self.NOW).text)
+
+
 if __name__ == "__main__":
     unittest.main()
