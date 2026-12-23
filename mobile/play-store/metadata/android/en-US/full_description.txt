@@ -34,13 +34,18 @@ Every family's calls run through its own Mothership — a private server your fa
 
 GETTING STARTED
 
-PhoneHome needs an invite link or Mothership address from your family. Got an invite? Paste it and you're in — no server needed. The iPhone app is free.
+PhoneHome needs an invite link or Mothership address from your family. Got an invite? Paste it and you're in — no server needed. The app is free to download.
 
-Want to host your own Mothership? Download installers for macOS, Linux, or Windows:
+Want to host your own Mothership? It's free. Download installers for macOS, Linux, or Windows:
 
 https://phonehome.pages.dev
 https://github.com/trevlars/PhoneHome/releases
 
+RING WHEN PHONEHOME IS CLOSED
+
+Calls always work while PhoneHome is open, and a closed app gets a notification to open it. An optional one-time unlock makes calls ring on your lock screen even when PhoneHome is closed, and adds extra themes and ringers. Try it free for 30 days, then buy it once. No subscription. If you had PhoneHome before the unlock existed, it stays included.
+
+
 LICENSE
 
-PhoneHome is proprietary software, published so you can inspect the source — not open source. You may read it for security review at https://github.com/trevlars/PhoneHome. You may not copy, fork, or redistribute it. A host license is permission to run one Mothership, not a license to the source. Copyright © 2026 Trevor Larsen Marketing LLC.
+PhoneHome is proprietary software, published so you can inspect the source — not open source. You may read it for security review at https://github.com/trevlars/PhoneHome. You may not copy, fork, or redistribute it. Running the published Mothership builds is free; that is not a license to the source. Copyright © 2026 Trevor Larsen Marketing LLC.

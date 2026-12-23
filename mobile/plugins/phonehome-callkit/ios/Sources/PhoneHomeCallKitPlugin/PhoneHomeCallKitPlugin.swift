@@ -22,6 +22,9 @@ public class PhoneHomeCallKitPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "PhoneHomeCallKit"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "registerVoIP", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getPlusStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "purchasePlus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "restorePlus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "registerAlertPush", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setCallKitEnabled", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isCallKitEnabled", returnType: CAPPluginReturnPromise),
@@ -73,6 +76,37 @@ public class PhoneHomeCallKitPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func registerVoIP(_ call: CAPPluginCall) {
         PhoneHomeCallKit.shared.startPushKit()
         call.resolve()
+    }
+
+    /// Unlock state plus localized prices for the purchase screen.
+    @objc func getPlusStatus(_ call: CAPPluginCall) {
+        Task {
+            var data = await PhoneHomePlus.shared.refresh().dictionary()
+            data["products"] = await PhoneHomePlus.shared.products()
+            call.resolve(data)
+        }
+    }
+
+    /// kind: personal | family | upgrade | trial
+    @objc func purchasePlus(_ call: CAPPluginCall) {
+        let kind = call.getString("kind") ?? ""
+        Task {
+            do {
+                call.resolve(try await PhoneHomePlus.shared.purchase(kind).dictionary())
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func restorePlus(_ call: CAPPluginCall) {
+        Task {
+            do {
+                call.resolve(try await PhoneHomePlus.shared.restore().dictionary())
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
     }
 
     @objc func registerAlertPush(_ call: CAPPluginCall) {

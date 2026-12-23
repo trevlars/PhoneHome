@@ -24948,3 +24948,17 @@ html[data-theme="highContrastDark"] .speed-grid .speed-slot .speed-face .speed-i
     background: color-mix(in srgb, var(--accent) 88%, #fff);
   }
 }
+
+/* PhoneHome unlock (docs/pricing.md): paid themes and ringers in the native apps. */
+/* Locked (paid) options stay readable: only the preview swatch is dimmed. Dimming the
+   whole button dropped names and their small descriptions below readable contrast in
+   most themes (theme audit, 2026-12-23). The card's own line says "With the unlock"; a
+   suffix on the name only truncated it. */
+.theme-opt.locked .theme-swatch {
+  opacity: 0.55;
+}
+.theme-opt.locked,
+.ringer-opt.locked {
+  border-style: dashed;
+}
+

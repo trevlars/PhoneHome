@@ -1,3 +1,2 @@
-• Refreshed tutorial pictures and example text
-• Updated license details: PhoneHome is proprietary software
+• New: an optional one-time unlock makes calls ring when PhoneHome is closed and adds extra themes and ringers. Try it free for 30 days, then buy it once for you, or once for your family with Family Sharing. If you had PhoneHome before this update, it stays included.
 • Minor fixes and polish

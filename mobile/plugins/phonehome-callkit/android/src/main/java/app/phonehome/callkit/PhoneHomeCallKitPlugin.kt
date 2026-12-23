@@ -17,6 +17,33 @@ class PhoneHomeCallKitPlugin : Plugin() {
             notifyListeners(name, data, true)
         }
         PhoneHomeCalls.ensureAccount(context)
+        // Catch purchases, refunds and the trial ending since the last run.
+        PhoneHomePlus.refresh(context)
+    }
+
+    /** Unlock state plus localized prices for the purchase screen. */
+    @PluginMethod
+    fun getPlusStatus(call: PluginCall) {
+        PhoneHomePlus.refresh(context) { status ->
+            PhoneHomePlus.products(context) { products ->
+                status.put("products", products)
+                call.resolve(status)
+            }
+        }
+    }
+
+    /** kind: personal | family | upgrade | trial */
+    @PluginMethod
+    fun purchasePlus(call: PluginCall) {
+        val act = activity ?: return call.reject("PhoneHome is not in the foreground.")
+        PhoneHomePlus.purchase(act, call.getString("kind").orEmpty()) { result ->
+            result.onSuccess { call.resolve(it) }.onFailure { call.reject(it.message ?: "The purchase did not complete.") }
+        }
+    }
+
+    @PluginMethod
+    fun restorePlus(call: PluginCall) {
+        PhoneHomePlus.refresh(context) { call.resolve(it) }
     }
 
     override fun handleOnDestroy() {

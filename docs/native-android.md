@@ -59,3 +59,11 @@ The app does not hold `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. Google Play restri
 - Android has one FCM token. It carries both incoming-call and voicemail data messages. There is no second push transport like PushKit plus alert APNs.
 - There is no Play listing yet. Install a debug build until a Play Console app exists.
 - Force-stop still blocks the next push. No app can override that.
+
+## Unlock: ringing when the app is closed
+
+`PhoneHomePlus.kt` sells the same unlock through Google Play Billing 9.2.1: one-time products `plus_personal` ($5), `plus_family` ($10) and `plus_upgrade` ($5, personal → family). Play has no free one-time product, so the 30-day trial is tracked on the device. Installs first made before 2026-12-23 keep ringing (`firstInstallTime`). Purchases are acknowledged on every refresh; Play refunds unacknowledged purchases after three days.
+
+Without the unlock, a call push to a closed app shows a plain "is calling — Open PhoneHome to answer" notification on the Calls channel instead of the full-screen call. An open app rings in its own call screen. Voicemail pushes are unchanged. The plugin methods match iOS: `getPlusStatus`, `purchasePlus({ kind })`, `restorePlus`, and the `plusStatus` event.
+
+Whether Play family sharing covers `plus_family` is unverified; check it when the products are created.

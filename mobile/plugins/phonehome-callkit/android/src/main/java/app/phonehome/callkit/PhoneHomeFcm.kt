@@ -70,6 +70,15 @@ object PhoneHomeFcm {
             })
             return
         }
+        // Ringing when the app is closed is the paid native extra (PhoneHomePlus). Without it a
+        // closed app shows a plain notification, and an open app rings in its own call screen.
+        if (!PhoneHomePlus.ringsWhenClosed(context)) {
+            if (!PhoneHomeLaunch.foreground) {
+                val who = data["callerName"].orEmpty().ifBlank { "Family" }
+                PhoneHomeCalls.showPlainIncoming(context, who, data["callId"].orEmpty())
+            }
+            return
+        }
         PhoneHomeCalls.reportIncoming(
             context,
             callId = data["callId"].orEmpty(),
