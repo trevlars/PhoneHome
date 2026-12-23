@@ -1,0 +1,12 @@
+[Unit]
+Description=PhoneHome: restore the newest backups into a throwaway container and check them
+After=pve-guests.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/phonehome/freepbx-syncd.env
+EnvironmentFile=-/etc/phonehome/watch.env
+ExecStart=/usr/local/sbin/phonehome-restore-test
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
