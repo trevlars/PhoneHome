@@ -46,6 +46,7 @@ object PhoneHomeCalls {
     private const val NOTIF_ONGOING = 42
     private const val NOTIF_BADGE = 43
     private const val NOTIF_VM = 44
+    private const val NOTIF_PLAIN_CALL = 45
     private const val ACCOUNT_ID = "phonehome"
 
     data class LiveCall(
@@ -379,6 +380,28 @@ object PhoneHomeCalls {
             } catch (_: Exception) {
             }
         }
+    }
+
+    /** A call without the native ringing unlock: a heads-up that opens the app to answer. */
+    fun showPlainIncoming(context: Context, who: String, id: String) {
+        ensureChannels(context)
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            putExtra("callId", id)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val pi = PendingIntent.getActivity(
+            context, 9, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL_CALLS)
+            .setSmallIcon(R.drawable.ic_stat_phonehome)
+            .setContentTitle("$who is calling")
+            .setContentText("Open PhoneHome to answer")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setTimeoutAfter(45_000)
+            .setContentIntent(pi)
+            .build()
+        notify(context, NOTIF_PLAIN_CALL, n)
     }
 
     fun showVoicemail(context: Context, who: String, id: String) {

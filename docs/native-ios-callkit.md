@@ -180,3 +180,13 @@ Sign-out keeps the saved password for Face ID next time. **Forget saved sign-in*
 ## Privacy
 
 Pushes carry **callId + display name + line ids only** — no SDP/media. Audio stays WebRTC DTLS-SRTP after answer. See `docs/privacy-security.md`.
+
+## Unlock: ringing when the app is closed
+
+`PhoneHomePlus.swift` sells PhoneHome's one-time unlock through StoreKit 2: `app.phonehome.ios.plus.personal` ($5, Family Sharing off), `.plus.family` ($10, Family Sharing on), `.plus.upgrade` ($5, personal → family) and `.plus.trial30` ($0, Apple's "30-day Trial" item). Prices are round, never .99.
+
+Without the unlock, an active trial, or a first install at build 20 or earlier (`AppTransaction`, iOS 16+, production only), `startPushKit()` does not register for VoIP pushes, and the plugin emits `voipTokenInvalid` so the WebView clears this phone's token on the hub. The hub then sends its alert notification instead. At launch a cached flag decides before StoreKit answers. Installs that predate the unlock default to yes, so a call that wakes the app right after the update still rings.
+
+Plugin: `getPlusStatus()` (tier, trial, grandfathered, ringsWhenClosed, localized products), `purchasePlus({ kind })` with kind `personal | family | upgrade | trial`, `restorePlus()`, and the `plusStatus` event. Test in Xcode with `mobile/ios/App/PhoneHome.storekit`: Scheme → Run → Options → StoreKit Configuration.
+
+A trial that ends while the app stays closed keeps ringing until the app next opens, because iOS requires every VoIP push to be reported as a call.

@@ -59,4 +59,5 @@ dependencies {
     implementation "io.github.webrtc-sdk:android:125.6422.07"
     implementation platform('com.google.firebase:firebase-bom:33.7.0')
     implementation 'com.google.firebase:firebase-messaging'
+    implementation 'com.android.billingclient:billing:9.2.1'
 }
