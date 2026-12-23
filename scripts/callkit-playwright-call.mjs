@@ -68,7 +68,7 @@ console.log("dial (forced programmatic WebRTC) — answer on iPhone");
 
 const result = await page.evaluate(
   async ({ fromLine, toLine, sessionId, holdMs, minInLevel }) => {
-    const ice = await fetch("/api/ice").then((r) => r.json());
+    const ice = await fetch("/api/ice", { headers: { "X-Session-Id": sessionId } }).then((r) => r.json());
     const pc = new RTCPeerConnection({ iceServers: ice.iceServers || [] });
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     for (const t of stream.getAudioTracks()) pc.addTrack(t, stream);

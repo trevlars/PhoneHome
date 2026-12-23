@@ -43,7 +43,8 @@ import {
   EXTERNAL_MEDIA_ENCAPSULATION,
   EXTERNAL_MEDIA_TRANSPORT,
 } from "./analogMedia.mjs";
-import { originateFxsPeerWaitPickup } from "./fxsOriginate.mjs";
+import { originateFxsPeerWaitPickup, ringWithRetry } from "./fxsOriginate.mjs";
+import { watchAriLink } from "./ariLink.mjs";
 import { sweepOrphanedExternalMedia } from "./orphanSweep.mjs";
 import {
   handsetPromptEnabled,
@@ -141,6 +142,8 @@ const treeHouseListenSessions = new Map();
 let nextMediaPort = EXT_MEDIA_PORT_BASE;
 /** @type {import("ari-client").Client | null} */
 let ariClient = null;
+/** Event websocket state. ariClient stays set while Asterisk is away; this does not. */
+let ariLink = null;
 /** Short-lived WAV tokens for Asterisk Playback(http://…) during *98 IVR. */
 const mediaTokens = new Map();
 /**
@@ -486,6 +489,7 @@ async function emitCallHangup(session, reason = "bridge-hangup") {
 
 async function endAtaCallFromSoftphoneHangup(session, reason = "softphone-hangup") {
   if (!session || session.closed) return;
+  session.ringRetry = false;
   const fxs = session.fxsChannel;
   console.log(`[bridged] ${reason} call=${session.callId || "?"} — drop FXS`);
   await finalizeMediaDiagnostics(session, "pre-hangup");
@@ -610,6 +614,8 @@ class CallSession {
     this.ataLifecycleEnded = false;
     /** ARI channel for the FXS caller (ATA→soft). */
     this.fxsChannel = null;
+    /** True while a refused ring may be tried again (ringWithRetry). */
+    this.ringRetry = false;
     /** True after channel.answer() — stops analog ringback before WebRTC SDP. */
     this.fxsAnswered = false;
     /** Bidirectional ExternalMedia RTP armed only after FXS answer (prevents HT801 buzz). */
@@ -2194,40 +2200,9 @@ function originateFxsPeer(client, session, sipExtension, callerId) {
   });
 }
 
-/**
- * HT801 often rejects a new INVITE for ~1–2s after BYE (channel destroyed /
- * busy). Retry a few times so softphone→ATA redial does not instant-fail.
- */
-async function originateSipWithRetry(client, session, sipExtension, callerId) {
-  const attempts = 3;
-  let lastErr;
-  for (let i = 0; i < attempts; i++) {
-    if (session.closed) throw lastErr || new Error("session closed");
-    try {
-      if (i > 0) {
-        const waitMs = 1000 * i;
-        console.log(
-          `[bridged] originate retry ${i + 1}/${attempts} PJSIP/${sipExtension} in ${waitMs}ms`
-        );
-        await new Promise((r) => setTimeout(r, waitMs));
-      }
-      return await originateFxsPeer(client, session, sipExtension, callerId);
-    } catch (e) {
-      lastErr = e;
-      const msg = String(e?.message || e);
-      console.warn(`[bridged] originate attempt ${i + 1} failed:`, msg);
-      if (session.destChannel) {
-        try {
-          await session.destChannel.hangup();
-        } catch {}
-        session.destChannel = null;
-      }
-      if (!/destroyed|hung up before answer|busy|unavailable|congest/i.test(msg)) {
-        throw e;
-      }
-    }
-  }
-  throw lastErr || new Error("ATA originate failed");
+/** Softphone→ATA: ring, and ring again if the adapter refuses at once (quick redial). */
+function originateSipWithRetry(client, session, sipExtension, callerId) {
+  return ringWithRetry(session, () => originateFxsPeer(client, session, sipExtension, callerId));
 }
 
 /**
@@ -2724,6 +2699,9 @@ async function handleSoftphoneToAta(client, claim, msg) {
     } catch (e) {
       console.warn(`[bridged] route CID lookup failed:`, e.message || e);
     }
+    // The caller hung up during that lookup. close() is done, so it would never
+    // close a connection opened now.
+    if (session.closed) return;
     const callerId = formatSipCallerId(cidName, cidNumber);
     const handsetPrompt = prepareHandsetCallerPrompt(sipExtension, callerName);
 
@@ -2739,6 +2717,20 @@ async function handleSoftphoneToAta(client, claim, msg) {
       } catch {}
     }
     const answer = await pc.createAnswer();
+
+    // Ring FXS before our own ICE gathering: setLocalDescription waits for it, and
+    // an unanswered STUN request holds it for 5 s.
+    const destPromise = originateSipWithRetry(client, session, sipExtension, callerId);
+    // Open UnicastRTP ExternalMedia WHILE the handset rings. Pickup must only
+    // atomically join FXS+ExternalMedia — creating media only after answer left
+    // the HT801 Up with no mix peer, and chan_websocket uplink died at ~25 RTP
+    // packets (call_yQ83rk8e45 / call_FqkVTQWrZ6). Do not bridge or arm sendPcmu
+    // until join (unbridged injection aged the RTP path — call_POrefnnuZq).
+    const mediaPrep = attachExternalMedia(client, session, null);
+    // Either can fail while we gather. Both are awaited, and reported, below.
+    destPromise.catch(() => {});
+    mediaPrep.catch(() => {});
+
     await pc.setLocalDescription(answer);
 
     const sdpStr = String(remoteSdp.sdp || "");
@@ -2759,15 +2751,6 @@ async function handleSoftphoneToAta(client, claim, msg) {
       );
     });
 
-    // Ring FXS immediately — do not wait on ICE gather first (that delayed the
-    // landline ~8s while Grandma heard endless softphone ringback).
-    const destPromise = originateSipWithRetry(client, session, sipExtension, callerId);
-    // Open UnicastRTP ExternalMedia WHILE the handset rings. Pickup must only
-    // atomically join FXS+ExternalMedia — creating media only after answer left
-    // the HT801 Up with no mix peer, and chan_websocket uplink died at ~25 RTP
-    // packets (call_yQ83rk8e45 / call_FqkVTQWrZ6). Do not bridge or arm sendPcmu
-    // until join (unbridged injection aged the RTP path — call_POrefnnuZq).
-    const mediaPrep = attachExternalMedia(client, session, null);
     // Early WebRTC answer so remote ICE/TURN can connect while the handset rings.
     // Full gather in parallel; send answer after a short window so we include
     // relay candidates without blocking FXS ring.
@@ -3233,7 +3216,7 @@ function startHttpServer() {
       res.end(
         JSON.stringify({
           ok: true,
-          ari: Boolean(ariClient),
+          ari: Boolean(ariLink?.connected()),
           claims: inboundClaims.size,
           contact_check: amiConfig ? "ami" : "ari-state",
         })
@@ -3588,6 +3571,10 @@ async function closeSessionsForChannel(client, channelId) {
   const ivr = pendingIvrSay.get(channelId);
   if (ivr) ivr.reject(new Error("ATA hung up during IVR say"));
 
+  const direct = sessions.get(channelId);
+  // The adapter refused this ring. ringWithRetry rings again or ends the call.
+  if (direct?.ringRetry && direct.extChannel?.id !== channelId) return;
+
   const closed = new Set();
   const closeOne = async (session) => {
     if (!session || closed.has(session)) return;
@@ -3596,7 +3583,6 @@ async function closeSessionsForChannel(client, channelId) {
     await session.close(client);
   };
 
-  const direct = sessions.get(channelId);
   if (direct) await closeOne(direct);
   for (const s of sessions.values()) {
     if (
@@ -3708,6 +3694,8 @@ async function main() {
   });
 
   await sweepOrphanedExternalMedia(client, { extMediaHost: EXT_MEDIA_HOST });
+  // Register before start(), or the first WebSocketConnected is missed.
+  ariLink = watchAriLink(client, { onLost: () => process.exit(1) });
   await client.start(ARI_APP);
   console.log(`[bridged] listening for Stasis(${ARI_APP})`);
 }

@@ -301,7 +301,9 @@ platform :ios do
     ).to_i + 1
     increment_build_number(
       build_number: next_build,
-      xcodeproj: File.expand_path("../ios/App/App.xcodeproj", __dir__)
+      xcodeproj: File.expand_path("../ios/App/App.xcodeproj", __dir__),
+      # Info.plist reads $(CURRENT_PROJECT_VERSION); agvtool -all would overwrite that with a literal.
+      skip_info_plist: true
     )
     build_number = get_build_number(
       xcodeproj: File.expand_path("../ios/App/App.xcodeproj", __dir__)

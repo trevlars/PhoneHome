@@ -18,7 +18,11 @@ Reads one JSON object from stdin:
   /etc/asterisk/pjsip.endpoint_custom_post.conf (idempotent).
 - Runs `fwconsole reload` only when the extension's state differs from the
   last applied state (PHONEHOME_SIP_APPLIED_DIR), never for a no-op re-sync.
+- Keeps Asterisk's RTP ports inside the router's UDP forward on every run.
 - Never prints the secret — only a sha256 prefix on success.
+
+`phonehome-set-sip-secret --rtp-range` does only the RTP port step (no stdin)
+and exits 1 when Asterisk is not using the forwarded range afterwards.
 
 Install on FreePBX CT: /usr/local/sbin/phonehome-set-sip-secret
 """
@@ -27,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +53,13 @@ TEMPLATE_EXT = os.environ.get("PHONEHOME_SIP_TEMPLATE_EXT", "2001").strip() or "
 APPLIED_DIR = Path(
     os.environ.get("PHONEHOME_SIP_APPLIED_DIR", "/var/lib/phonehome/sip-applied")
 )
+RTP_ADDITIONAL = Path(
+    os.environ.get("PHONEHOME_RTP_ADDITIONAL", "/etc/asterisk/rtp_additional.conf")
+)
+# Must match bridged/freepbx/rtp_custom.conf and the router's UDP forward
+# (docs/hosting.md). Asterisk picks a random port from its own range for every
+# call leg, so a range wider than the forward means ring, then no audio.
+RTP_SETTINGS = {"rtpstart": "10000", "rtpend": "10200", "strictrtp": "no"}
 
 
 def _dns_a(host: str) -> str | None:
@@ -695,6 +707,93 @@ def managed_state(ext: str) -> str:
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+def store_rtp_settings() -> None:
+    """Save the RTP range where FreePBX reads it, so every reload keeps it.
+
+    FreePBX writes rtp_additional.conf from the kvstore_Sipsettings rows with
+    id='noid', and uses its own 10000-20000 default when those are missing. It
+    ignores rows with any other id. Hand-added rows with id NULL looked right in
+    the table and did nothing.
+    """
+    for key, want in RTP_SETTINGS.items():
+        have = mysql(
+            f"SELECT val FROM kvstore_Sipsettings WHERE `key`='{key}' AND id='noid'"
+        )
+        if have != want:
+            mysql_exec(
+                "INSERT INTO kvstore_Sipsettings (`key`, val, type, id) "
+                f"VALUES ('{key}','{want}',NULL,'noid') "
+                f"ON DUPLICATE KEY UPDATE val='{want}', type=NULL"
+            )
+
+
+def pin_rtp_additional(text: str) -> str:
+    """rtp_additional.conf with our values. Asterisk reads it before rtp_custom.conf."""
+    for key, want in RTP_SETTINGS.items():
+        text = re.sub(rf"(?m)^{key}[ \t]*=.*$", f"{key}={want}", text)
+    return text
+
+
+def parse_rtp_settings(out: str) -> dict[str, str]:
+    """The RTP_SETTINGS keys as reported by `asterisk -rx 'rtp show settings'`."""
+    found: dict[str, str] = {}
+    for key, label in (
+        ("rtpstart", "Port start"),
+        ("rtpend", "Port end"),
+        ("strictrtp", "Strict RTP"),
+    ):
+        m = re.search(rf"(?m)^\s*{label}:\s*(\S+)", out)
+        if m:
+            found[key] = m.group(1).lower()
+    return found
+
+
+def asterisk_cli(command: str) -> str:
+    return subprocess.check_output(["asterisk", "-rx", command], text=True, timeout=20)
+
+
+def ensure_rtp_range() -> tuple[bool, str]:
+    """Keep Asterisk's RTP ports inside the router forward. Returns (ok, detail).
+
+    Runs on every sync, not only after our own reload: any other reload (by hand,
+    the FreePBX GUI, a module update) used to bring 10000-20000 back, and nothing
+    noticed. One on Nov 9, 2026 left remote phones without audio for five weeks.
+
+    Reloads res_rtp_asterisk only, and only when the live values differ. New
+    calls get the new ports; calls that are up keep theirs.
+    """
+    problems: list[str] = []
+    try:
+        store_rtp_settings()
+    except (OSError, subprocess.SubprocessError) as e:
+        problems.append(f"range not saved in FreePBX, so its next reload undoes it ({e})")
+    try:
+        text = RTP_ADDITIONAL.read_text(encoding="utf-8")
+        pinned = pin_rtp_additional(text)
+        if pinned != text:
+            RTP_ADDITIONAL.write_text(pinned, encoding="utf-8")
+    except OSError as e:
+        problems.append(f"{RTP_ADDITIONAL} not updated ({e})")
+    live: dict[str, str] = {}
+    try:
+        live = parse_rtp_settings(asterisk_cli("rtp show settings"))
+        if live != RTP_SETTINGS:
+            asterisk_cli("module reload res_rtp_asterisk.so")
+            live = parse_rtp_settings(asterisk_cli("rtp show settings"))
+    except (OSError, subprocess.SubprocessError) as e:
+        problems.append(f"could not read Asterisk's RTP settings ({e})")
+    detail = (
+        f"Asterisk RTP ports {live.get('rtpstart', '?')}-{live.get('rtpend', '?')}, "
+        f"strictrtp={live.get('strictrtp', '?')}"
+    )
+    if live != RTP_SETTINGS:
+        problems.append(
+            f"expected {RTP_SETTINGS['rtpstart']}-{RTP_SETTINGS['rtpend']}, "
+            f"strictrtp={RTP_SETTINGS['strictrtp']}: remote phones will ring with no audio"
+        )
+    return not problems, "; ".join([detail, *problems])
+
+
 def needs_reload(created: bool, before: str, state: str, applied: str | None) -> bool:
     if created:
         return True
@@ -747,23 +846,9 @@ def main() -> None:
         subprocess.check_call(
             ["fwconsole", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT
         )
-        # FreePBX GUI / apply often rewrites rtp_additional to 10000–20000; keep eero-sized.
-        try:
-            rtp_add = Path("/etc/asterisk/rtp_additional.conf")
-            if rtp_add.exists():
-                txt = rtp_add.read_text(encoding="utf-8")
-                txt2 = txt.replace("rtpend=20000", "rtpend=10200").replace(
-                    "strictrtp=yes", "strictrtp=no"
-                )
-                if txt2 != txt:
-                    rtp_add.write_text(txt2, encoding="utf-8")
-                    subprocess.call(
-                        ["asterisk", "-rx", "module reload res_rtp_asterisk.so"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-        except OSError:
-            pass
+    rtp_ok, rtp_detail = ensure_rtp_range()
+    if not rtp_ok:
+        print(rtp_detail, file=sys.stderr)
     APPLIED_DIR.mkdir(parents=True, exist_ok=True)
     marker.write_text(state + "\n", encoding="utf-8")
     os.chmod(marker, 0o600)
@@ -777,6 +862,7 @@ def main() -> None:
                 "reloaded": reloaded,
                 "mode": mode,
                 "media_address": media_ip,
+                "rtp_ok": rtp_ok,
                 "secret_sha256": hashlib.sha256(secret.encode()).hexdigest()[:16],
                 "secret_len": secret_len,
             }
@@ -784,5 +870,13 @@ def main() -> None:
     )
 
 
+def rtp_range_main() -> int:
+    ok, detail = ensure_rtp_range()
+    print(("OK: " if ok else "FAIL: ") + detail, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--rtp-range"]:
+        sys.exit(rtp_range_main())
     main()

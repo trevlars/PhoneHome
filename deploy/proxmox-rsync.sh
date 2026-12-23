@@ -6,6 +6,9 @@
 #   - One deploy at a time (lock directory on the PVE host).
 #   - Refuses uncommitted changes in deployed paths so what is live is always a
 #     commit. PHONEHOME_DEPLOY_DIRTY=1 overrides for a lab-only experiment.
+#   - Ships only files git tracks (deploy/deploy-tarball.sh). Untracked and
+#     gitignored files, such as local credentials and build output, never
+#     reach the CT.
 #   - Waits for FreePBX to report zero active channels before restarting
 #     services or reloading FreePBX (PHONEHOME_DEPLOY_WAIT_SECS, default 300).
 #     PHONEHOME_DEPLOY_FORCE=1 skips the wait and drops live calls.
@@ -16,6 +19,8 @@
 #     local_net (deploy/freepbx-overlay.mjs) and compared with what is live on
 #     the FreePBX CT. Only files that differ are pushed, and Asterisk reloads only
 #     when one of its configs really changed (comments are ignored).
+#     Every run also checks that Asterisk's RTP ports match the router forward,
+#     and stops before the service restart if it cannot make them match.
 #     PHONEHOME_FREEPBX_SYNC=1 pushes every Asterisk file and reloads anyway;
 #     PHONEHOME_FREEPBX_SYNC=skip leaves FreePBX and the PVE helpers alone;
 #     FREEPBX_LOCAL_NET=<cidr,...|none> replaces local_net (default: keep live).
@@ -66,22 +71,41 @@ freepbx_call_legs() {
   grep -c '^PJSIP/' <<<"$out" || true
 }
 
+# Calls PhoneHome has open, ringing or answered. App-to-app calls never reach
+# Asterisk, and an app call to a house phone rings here before Asterisk has a leg.
+# Rows older than 3 hours are left over from a crash, not calls. A CT without the
+# database (first install) or without sqlite3 has none to protect.
+hub_open_calls() {
+  local out
+  out="$(ssh "$PVE" "pct exec $CTID -- sh -s" <<'EOS' 2>/dev/null
+db=/var/lib/kids-landline/kids-landline.db
+if [ ! -f "$db" ] || ! command -v sqlite3 >/dev/null 2>&1; then echo 0; exit 0; fi
+sqlite3 -readonly "$db" "SELECT COUNT(*) FROM call_logs WHERE ended_at IS NULL AND julianday(started_at) > julianday('now', '-3 hours')"
+EOS
+)" || {
+    echo unknown
+    return 0
+  }
+  [[ "$out" =~ ^[0-9]+$ ]] && echo "$out" || echo unknown
+}
+
 # Restarting kids-landline/phonehome-bridge or reloading FreePBX drops live family calls.
 wait_for_no_calls() {
-  local action="$1" limit="${PHONEHOME_DEPLOY_WAIT_SECS:-300}" waited=0 active
+  local action="$1" limit="${PHONEHOME_DEPLOY_WAIT_SECS:-300}" waited=0 active open
   if [[ "${PHONEHOME_DEPLOY_FORCE:-0}" == "1" ]]; then
     echo "PHONEHOME_DEPLOY_FORCE=1: not checking for live calls before $action"
     return 0
   fi
   while :; do
     active="$(freepbx_call_legs)"
-    [[ "$active" == "0" ]] && return 0
+    open="$(hub_open_calls)"
+    [[ "$active" == "0" && "$open" == "0" ]] && return 0
     if (( waited >= limit )); then
-      echo "Refusing to $action: FreePBX CT $FREEPBX_CT reports ${active} SIP call leg(s) after ${waited}s." >&2
+      echo "Refusing to $action: ${active} SIP call leg(s) on FreePBX CT $FREEPBX_CT and ${open} open call(s) in PhoneHome after ${waited}s." >&2
       echo "Retry when the lines are idle. PHONEHOME_DEPLOY_FORCE=1 drops live calls; only with Cameron's OK." >&2
       exit 1
     fi
-    echo "Waiting for live calls to end before $action (${active} SIP call leg(s), ${waited}s/${limit}s)"
+    echo "Waiting for live calls to end before $action (${active} SIP call leg(s), ${open} open in PhoneHome, ${waited}s/${limit}s)"
     sleep 10
     waited=$((waited + 10))
   done
@@ -168,7 +192,14 @@ EOS
 phonehome-set-sip-secret.py|pve|/usr/local/sbin/phonehome-set-sip-secret|755
 phonehome-freepbx-syncd.py|pve|/usr/local/sbin/phonehome-freepbx-syncd|755
 phonehome-freepbx-syncd.service|pve|/etc/systemd/system/phonehome-freepbx-syncd.service|644
+sync-phonehome-sip-cert.sh|pve|/usr/local/sbin/sync-phonehome-sip-cert.sh|755
+phonehome-watch.py|pve|/usr/local/sbin/phonehome-watch|755
+phonehome-watch.service|pve|/etc/systemd/system/phonehome-watch.service|644
+phonehome-watch.timer|pve|/etc/systemd/system/phonehome-watch.timer|644
 phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
+phonehome-media-cache-clean.py|freepbx|/usr/local/sbin/phonehome-media-cache-clean|755
+phonehome-media-cache-clean.service|freepbx|/etc/systemd/system/phonehome-media-cache-clean.service|644
+phonehome-media-cache-clean.timer|freepbx|/etc/systemd/system/phonehome-media-cache-clean.timer|644
 HELPERS
   FREEPBX_HELPERS="${FREEPBX_HELPERS%$'\n'}"
   echo "FreePBX files to push: $(list_or_none "$FREEPBX_PUSHES" 2). Asterisk reload: $FREEPBX_RELOAD."
@@ -181,33 +212,11 @@ echo "==> Sync to CT $CTID via $PVE"
 # made by an older mkdir here stayed 755 and let coturn's user read all of it.
 ssh "$PVE" "pct exec $CTID -- mkdir -p /opt/kids-landline /var/lib/kids-landline && pct exec $CTID -- chmod 700 /var/lib/kids-landline"
 
-# COPYFILE_DISABLE: skip macOS AppleDouble (._*) junk in the tar stream.
-# Favicons live under web/src and are copied to web/public by npm run build -w web;
-# do not add excludes for favicon* / *.ico / *.png — that would drop the hub icons.
-# Exclude native/desktop build trees — they balloon the stream past ~1GB and
-# break SSH mid-tar (Write error / Broken pipe). CT only needs server/web/bridged.
-export COPYFILE_DISABLE=1
-tar -C "$ROOT" -cf - \
-  --exclude .git \
-  --exclude .cursor \
-  --exclude node_modules \
-  --exclude data \
-  --exclude macos \
-  --exclude 'mobile/build' \
-  --exclude 'mobile/ios' \
-  --exclude 'mobile/app-store' \
-  --exclude 'mobile/android/.gradle' \
-  --exclude 'mobile/android/build' \
-  --exclude 'mobile/android/app/build' \
-  --exclude 'mobile/android/local.properties' \
-  --exclude 'mobile/android/app/google-services.json' \
-  --exclude '*.mobileprovision' \
-  --exclude '**/node_modules' \
-  --exclude '**/data' \
-  --exclude '**/DerivedData' \
-  --exclude '**/._*' \
-  --exclude '._*' \
-  . | ssh -o ServerAliveInterval=10 -o ServerAliveCountMax=12 "$PVE" \
+# Only files git tracks are shipped, never untracked or gitignored ones (local
+# credentials, build output, logs). The file list and the excluded trees are in
+# deploy/deploy-tarball.sh. Extraction never deletes, so a file removed from the
+# repo stays on the CT until someone removes it there.
+"$ROOT/deploy/deploy-tarball.sh" "$ROOT" | ssh -o ServerAliveInterval=10 -o ServerAliveCountMax=12 "$PVE" \
     "pct exec $CTID -- tar -C /opt/kids-landline -xf -"
 
 ssh "$PVE" "pct exec $CTID -- bash -s" <<'REMOTE'
@@ -267,6 +276,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
   fi
 
   SYNCD_RESTART=0
+  CACHE_CLEAN=0
   if [[ -n "$FREEPBX_HELPERS" ]]; then
     echo "==> FreePBX helpers"
     while IFS=$'\t' read -r src where dest mode; do
@@ -276,6 +286,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
         if [[ "$src" == phonehome-freepbx-syncd.* ]]; then SYNCD_RESTART=1; fi
       else
         ssh -n "$PVE" "pct push $FREEPBX_CT /tmp/phonehome-helper.$src $dest --perms 0$mode && rm -f /tmp/phonehome-helper.$src"
+        if [[ "$src" == phonehome-media-cache-clean.* ]]; then CACHE_CLEAN=1; fi
       fi
       echo "installed $src -> $where:$dest"
     done <<<"$FREEPBX_HELPERS"
@@ -286,7 +297,7 @@ if [[ "$FREEPBX_MODE" != "skip" ]]; then
   # audio (SDP advertised the FreePBX LAN IP), so a failed public lookup keeps
   # the address that is already there instead of dropping it.
   echo "==> FreePBX syncd settings (SIP host and public media IP for remote adapters)"
-  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' CT_IP='$CT_IP' bash -s" <<'SYNC'
+  SYNCD_ENV="$(ssh "$PVE" "SIP_HOST='$SIP_HOST' FREEPBX_CT='$FREEPBX_CT' PHONEHOME_CT='$CTID' CT_IP='$CT_IP' bash -s" <<'SYNC'
 set -euo pipefail
 ENV=/etc/phonehome/freepbx-syncd.env
 mkdir -p /etc/phonehome
@@ -313,7 +324,7 @@ if [[ -z "$MEDIA_IP" && -f "$ENV" ]]; then
   echo "WARN: public A for $SIP_HOST was missing or private. Keeping PHONEHOME_PUBLIC_MEDIA_IP from $ENV." >&2
 fi
 if [[ -f "$ENV" ]]; then
-  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT)=' "$ENV" || true)"
+  BASE="$(grep -vE '^(SIP_PUBLIC_HOST|PHONEHOME_SIP_PUBLIC_HOST|PHONEHOME_PUBLIC_MEDIA_IP|PHONEHOME_SIP_PUBLIC_IP|FREEPBX_CT|PHONEHOME_CT)=' "$ENV" || true)"
 else
   PVE_IP="$(hostname -I | awk '{print $1}')"
   BASE="FREEPBX_SYNC_BIND_HOST=0.0.0.0
@@ -325,6 +336,7 @@ fi
 WANT="$(
   if [[ -n "$BASE" ]]; then printf '%s\n' "$BASE"; fi
   echo "FREEPBX_CT=$FREEPBX_CT"
+  echo "PHONEHOME_CT=$PHONEHOME_CT"
   echo "SIP_PUBLIC_HOST=$SIP_HOST"
   echo "PHONEHOME_SIP_PUBLIC_HOST=$SIP_HOST"
   if [[ -n "$MEDIA_IP" ]]; then echo "PHONEHOME_PUBLIC_MEDIA_IP=$MEDIA_IP"; fi
@@ -346,6 +358,19 @@ SYNC
     ssh -n "$PVE" "systemctl enable --now phonehome-freepbx-syncd >/dev/null 2>&1 || true"
   fi
   echo "phonehome-freepbx-syncd: $(ssh -n "$PVE" "systemctl is-active phonehome-freepbx-syncd" || true)"
+  # Alerts the host when calls, phones, backups or disks break (docs/hosting.md).
+  ssh -n "$PVE" "systemctl daemon-reload && systemctl enable --now phonehome-watch.timer >/dev/null 2>&1 || true"
+  echo "phonehome-watch.timer: $(ssh -n "$PVE" "systemctl is-active phonehome-watch.timer" || true)"
+  # Asterisk keeps a copy of every prompt, greeting and message it plays. This
+  # deletes them 10-15 minutes later (docs/privacy-security.md). A new or changed
+  # cleaner runs at once, which also removes everything kept before it.
+  if [[ "$CACHE_CLEAN" == 1 ]]; then
+    ssh -n "$PVE" "pct exec $FREEPBX_CT -- sh -c 'systemctl daemon-reload && systemctl enable phonehome-media-cache-clean.timer >/dev/null 2>&1 && systemctl restart phonehome-media-cache-clean.timer && systemctl start phonehome-media-cache-clean.service'" \
+      || echo "WARN: phonehome-media-cache-clean failed (journalctl -u phonehome-media-cache-clean in CT $FREEPBX_CT)" >&2
+  else
+    ssh -n "$PVE" "pct exec $FREEPBX_CT -- systemctl enable --now phonehome-media-cache-clean.timer >/dev/null 2>&1 || true"
+  fi
+  echo "phonehome-media-cache-clean.timer: $(ssh -n "$PVE" "pct exec $FREEPBX_CT -- systemctl is-active phonehome-media-cache-clean.timer" || true)"
 
   if [[ -n "$FREEPBX_PUSHES" ]]; then
     echo "==> FreePBX CT $FREEPBX_CT overlay: $(list_or_none "$FREEPBX_PUSHES" 2) (reload: $FREEPBX_RELOAD)"
@@ -368,23 +393,22 @@ mkdir -p /var/cache/asterisk
 chown asterisk:asterisk /var/cache/asterisk
 chmod 775 /var/cache/asterisk
 asterisk -rx \"module reload app_flite.so\" >/dev/null 2>&1 || true
-# Dialplan/flite/AOR overlays — full reload regenerates rtp_additional to 20000.
+# Dialplan/flite/AOR overlays.
 fwconsole reload
-# CRITICAL: pin AFTER reload. Asterisk reads rtp_additional before rtp_custom,
-# so custom alone never wins. Mismatch with eero UDP 10000–10200 = ring/no audio.
-if [[ -f /etc/asterisk/rtp_additional.conf ]]; then
-  sed -i \"s/^rtpstart=.*/rtpstart=10000/\" /etc/asterisk/rtp_additional.conf || true
-  sed -i \"s/^rtpend=.*/rtpend=10200/\" /etc/asterisk/rtp_additional.conf || true
-  sed -i \"s/^strictrtp=.*/strictrtp=no/\" /etc/asterisk/rtp_additional.conf || true
-fi
-asterisk -rx \"module reload res_rtp_asterisk.so\" >/dev/null 2>&1 || true
 curl -sS -o /dev/null -w \"freepbx-media-health:%{http_code}\\n\" --connect-timeout 3 http://$CT_IP:8790/health || true
-asterisk -rx \"rtp show settings\" 2>/dev/null | grep -E \"Port (start|end)\" || true
 '"
     fi
   else
     echo "==> FreePBX CT $FREEPBX_CT overlay already matches this checkout: no FreePBX change, no reload."
   fi
+
+  # Every deploy, even when nothing above changed. Any reload outside this script
+  # could put Asterisk back on FreePBX's default 10000-20000 while the router only
+  # forwards 10000-10200. The Dec 8 deploy skipped this with "no change", and
+  # remote phones went on ringing with no audio. Reloads only res_rtp_asterisk,
+  # and only when the live range is wrong.
+  echo "==> RTP ports (must match the router's UDP forward)"
+  ssh -n "$PVE" "pct exec $FREEPBX_CT -- /usr/local/sbin/phonehome-set-sip-secret --rtp-range"
 fi
 
 wait_for_no_calls "restart kids-landline and phonehome-bridge"

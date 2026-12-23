@@ -20,6 +20,7 @@ import {
   ataStatusIsWorking as ataWorkingFromStatus,
   lineHasAtaSaved,
 } from "./analogSetup.js";
+import { waitForUsableCandidates } from "./callOffer.js";
 import {
   ADMIN_PARENT_SLOT,
   SECONDARY_PARENT_SLOT,
@@ -1881,6 +1882,10 @@ const state = {
   /** Cloned tracks attached to live PeerConnections; stopped on hangup, master kept. */
   pcMicTracks: [],
   pendingIce: [],
+  /** Our candidates found before the hub named the call. It drops any without a call id. */
+  heldIce: [],
+  /** Our offer is out and the hub has not named that call yet. */
+  offerUnnamed: false,
   remoteReady: false,
   muted: false,
   onHold: false,
@@ -1927,6 +1932,8 @@ const state = {
   ringback: null,
   outboundSeqTimers: null,
   outboundSeqId: 0,
+  /** When the dial tone and digits will have given way to ringback. */
+  dialSoundsEndAt: 0,
   holdMusic: null,
   silenceTimer: null,
   stillReplyTimer: null,
@@ -2487,7 +2494,17 @@ async function handleSignal(msg) {
     }
     render();
   } else if (msg.type === "call.ringing") {
-    state.call = { ...(state.call || {}), status: "ringing", callId: msg.callId };
+    if (!state.call || (state.call.callId && state.call.callId !== msg.callId)) {
+      // End was tapped before the hub named this call. That hangup had no id to act
+      // on, so their phone is still ringing.
+      if (state.offerUnnamed) {
+        state.offerUnnamed = false;
+        state.ws.send(JSON.stringify({ type: "call.hangup", callId: msg.callId }));
+      }
+      return;
+    }
+    state.call = { ...state.call, status: "ringing", callId: msg.callId };
+    onCallNamed();
     if (callKitGate.nativeMedia && msg.callId && isNativeAndroidShell()) {
       try {
         void nativeCallKitInvoke("updateNativeCallId", { callId: String(msg.callId) });
@@ -2513,11 +2530,15 @@ async function handleSignal(msg) {
         console.warn("[ios] startOutgoing failed", e);
       }
     } else if (outboundStillWaiting() && !state.ringback && !isNativeAndroidShell()) {
-      // Soft→ATA early answer can race ahead of the dial→DTMF→ringback sequence
-      // (or getUserMedia can leave Web Audio suspended). Ensure she hears ringback.
-      void unlockAudioCtx().then(() => {
-        if (outboundStillWaiting() && !state.ringback) startRingback();
-      });
+      // A house phone rings while the caller still hears dial tone and digits, which
+      // end in ringback by themselves. Step in only if they never played
+      // (getUserMedia can leave Web Audio suspended).
+      const timer = setTimeout(() => {
+        void unlockAudioCtx().then(() => {
+          if (outboundStillWaiting() && !state.ringback) startRingback();
+        });
+      }, Math.max(0, state.dialSoundsEndAt - Date.now()));
+      (state.outboundSeqTimers ||= []).push(timer);
     }
     paintCallLayer();
   } else if (msg.type === "group.started") onGroupStarted(msg);
@@ -3443,6 +3464,27 @@ async function flushIce() {
       if (!isInvalidStateError(e)) console.warn("[ice] flush failed", e);
     }
   }
+}
+
+function sendIce(candidate, peer) {
+  if (!state.ws || state.ws.readyState !== 1) return;
+  state.ws.send(
+    JSON.stringify({
+      type: "call.ice",
+      contractVersion: CALL_LIFECYCLE_CONTRACT_VERSION,
+      callId: state.call.callId,
+      fromLineId: state.call.fromLineId || state.activeLineId,
+      toLineId: state.call.toLineId || peer,
+      // null candidate = gathering complete; still useful for some peers
+      candidate: icePayload(candidate),
+    })
+  );
+}
+
+/** The hub gave our outgoing call its id: send the candidates found since the offer. */
+function onCallNamed() {
+  state.offerUnnamed = false;
+  for (const candidate of state.heldIce.splice(0)) sendIce(candidate);
 }
 
 /** Embed host/srflx/relay in SDP when peer may be offline (CallKit wake). */
@@ -5409,19 +5451,8 @@ async function makePc(peer, opts = {}) {
       state.iceGatherHint = "host-only";
       console.warn("[ice] only host candidates gathered — STUN/TURN may be blocked");
     }
-    if (!state.ws || state.ws.readyState !== 1) return;
-    const payload = icePayload(ev.candidate);
-    // null candidate = gathering complete; still useful for some peers
-    state.ws.send(
-      JSON.stringify({
-        type: "call.ice",
-        contractVersion: CALL_LIFECYCLE_CONTRACT_VERSION,
-        callId: state.call?.callId || undefined,
-        fromLineId: state.call?.fromLineId || state.activeLineId,
-        toLineId: state.call?.toLineId || peer,
-        candidate: payload,
-      })
-    );
+    if (state.call?.callId) sendIce(ev.candidate, peer);
+    else state.heldIce.push(ev.candidate);
   };
   pc.oniceconnectionstatechange = () => {
     console.warn("[ice] iceConnectionState", pc.iceConnectionState);
@@ -5579,6 +5610,8 @@ async function placeCall(toLineId) {
   state.lastRedialLineId = toLineId;
   state.callStartedAt = 0;
   state.pendingIce = [];
+  state.heldIce = [];
+  state.offerUnnamed = false;
   state.onHold = false;
   state.holdByLineId = null;
   state.speakerOn = false;
@@ -5598,17 +5631,27 @@ async function placeCall(toLineId) {
     beginOutboundCallAudio(outboundDigitsFor(toLineId));
     applyPreferredCallAudio();
     const offer = await pc.createOffer();
+    // A house phone rings as soon as the bridge has the offer, and the bridge is
+    // always there to take later candidates.
+    const usable = lineRingsHousePhone(toLineId) ? waitForUsableCandidates(pc) : null;
     await pc.setLocalDescription(offer);
     // CallKit callees often miss early trickle; bake candidates into the offer SDP.
     // 4s gives TURN/relay time (LAN hairpin + TCP TURN are slower than host).
-    await waitIceGatheringComplete(pc, 4000);
+    await (usable || waitIceGatheringComplete(pc, 4000));
     // Calling is an explicit take-over: reclaim if another tab/device kicked us,
     // or if the socket dropped during getUserMedia.
     if (state.wsReplaced || !state.ws || state.ws.readyState !== 1) {
       reconnectWs();
     }
     await waitForWsOpen(3000);
+    // End was tapped meanwhile: sending the offer now would ring their phone anyway.
+    if (!state.call || state.pc !== pc) {
+      if (state.pc === pc) endCallUi(); // tapped before this connection existed
+      return;
+    }
     const localOffer = pc.localDescription || offer;
+    state.heldIce = []; // the offer carries these
+    state.offerUnnamed = true;
     state.ws.send(
       JSON.stringify({
         type: "call.offer",
@@ -5920,6 +5963,9 @@ async function placeCallViaNativeMedia(toLineId) {
     reconnectWs();
   }
   await waitForWsOpen(3000);
+  // End was tapped meanwhile: sending the offer now would ring their phone anyway.
+  if (!state.call) return;
+  state.offerUnnamed = true;
   state.ws.send(
     JSON.stringify({
       type: "call.offer",
@@ -6227,6 +6273,7 @@ async function onAnswer(msg) {
       callId: msg.callId,
       earlyAnswer: true,
     };
+    onCallNamed();
     reportMediaStat(state.pc, "got-early-answer");
     // Recents/CallKit outbound: try to unstick muted gum. In-app dial skips CallKit.
     if (callKitOwnsUi() && callKitGate.answered && isNativeIosShell()) {
@@ -6244,6 +6291,7 @@ async function onAnswer(msg) {
     return;
   }
   state.call = { ...(state.call || {}), status: "connecting", callId: msg.callId };
+  onCallNamed();
   reportMediaStat(state.pc, "got-answer");
   kickRemoteAudio();
   armConnectWatch();
@@ -11012,6 +11060,8 @@ function beginOutboundCallAudio(digits) {
   const digitMs = 220;
   const gapMs = 120;
   const afterDtmfPadMs = 480;
+  state.dialSoundsEndAt =
+    Date.now() + dialMs + String(digits || "").length * (digitMs + gapMs) + afterDtmfPadMs;
 
   const armTimers = (timers) => {
     if (!state.outboundSeqTimers) state.outboundSeqTimers = [];
@@ -11100,6 +11150,14 @@ function peerLineHasAta(lineId) {
   if (fromDir?.ata?.sip_extension) return true;
   if (state.ataStatusByLine?.[lineId]?.sip_extension) return true;
   return false;
+}
+
+/** Calling this line rings a house phone. Directory rows omit ata.* but keep the type. */
+function lineRingsHousePhone(lineId) {
+  const line =
+    allAccessibleLines().find((l) => l.id === lineId) ||
+    (state.directory || []).find((d) => d.id === lineId);
+  return line?.type === "ata" || peerLineHasAta(lineId);
 }
 
 /** Soft-initiated hold → bridge (same shape as bridged notifySoftphoneHold). */

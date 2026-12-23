@@ -5,4 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# SIP_PUBLIC_HOST and FREEPBX_CT, written by deploy/proxmox-rsync.sh.
+EnvironmentFile=-/etc/phonehome/freepbx-syncd.env
 ExecStart=/usr/local/sbin/sync-phonehome-sip-cert.sh
+# 75: a call was up or Asterisk did not answer; nothing changed and the next run retries.
+SuccessExitStatus=75

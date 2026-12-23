@@ -32,7 +32,13 @@ import {
   keepSocketOnClaim,
   sameDevice,
 } from "./callDevices.js";
-import { freepbxSyncConfigured, rebootAtaViaFreepbx, syncAtaSipSecretToFreepbx } from "./freepbxSync.js";
+import {
+  freepbxSyncConfigured,
+  rebootAtaViaFreepbx,
+  resolvePublicMediaIp,
+  syncAtaSipSecretToFreepbx,
+} from "./freepbxSync.js";
+import { createPublicIpWatch } from "./publicIpWatch.js";
 import { ataLanPushEnabled, ataSetupModeForDevice } from "./ataSetup.js";
 import {
   analogCircleTalkPeers,
@@ -300,6 +306,7 @@ import {
 } from "./pushGatewayClient.js";
 import { fcmConfigured, sendFcmCall, sendFcmVoicemail } from "./fcmPush.js";
 import { refreshManagedEntitlements } from "./managedEntitlements.js";
+import { iceServers } from "./iceServers.js";
 
 /**
  * Remote Download config is only safe if FreePBX already holds this secret.
@@ -340,44 +347,6 @@ const PORT = Number(process.env.PORT || 8787);
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, "kids-landline.db");
 const WEB_DIR = path.join(ROOT, "web", "public");
 
-function buildIceServers(): RTCIceServerLike[] {
-  const servers: RTCIceServerLike[] = [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ];
-  const turnUrls = (process.env.TURN_URLS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  // LAN TURN avoids eero hairpin when both phones are home but host↔host ICE fails
-  // (iOS local-network permission / AP quirks). Safe to advertise alongside public TURN.
-  // Set TURN_LAN_URLS to the LAN address of coturn. There is no default host.
-  // Wrong LAN TURN → ICE stuck in "checking" / silent calls on home Wi‑Fi.
-  const turnLanUrls = (process.env.TURN_LAN_URLS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const allTurn = [...new Set([...turnUrls, ...turnLanUrls])];
-  // TCP fallback when UDP TURN is blocked (cellular / strict Wi‑Fi).
-  const withTransport: string[] = [];
-  for (const u of allTurn) {
-    withTransport.push(u);
-    if (u.startsWith("turn:") && !u.includes("?transport=")) {
-      withTransport.push(`${u}?transport=tcp`);
-    }
-  }
-  const uniqTurn = [...new Set(withTransport)];
-  if (uniqTurn.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
-    servers.push({
-      urls: uniqTurn,
-      username: process.env.TURN_USERNAME,
-      credential: process.env.TURN_CREDENTIAL,
-    });
-  }
-  return servers;
-}
-
-type RTCIceServerLike = { urls: string | string[]; username?: string; credential?: string };
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = openDb(DB_PATH);
 const boot = bootstrapAdmin(db);
@@ -491,8 +460,9 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.get("/api/ice", (_req, res) => {
-  res.json({ iceServers: buildIceServers() });
+app.get("/api/ice", (req, res) => {
+  const signedIn = Boolean(getSessionUser(db, sessionId(req)));
+  res.json({ iceServers: iceServers(process.env, { signedIn }) });
 });
 
 function isLoopbackRequest(req: express.Request): boolean {
@@ -6834,6 +6804,35 @@ app.post("/api/bridge/treehouse/leave", (req, res) => {
   res.json(result);
 });
 
+/** Push every ATA line to FreePBX. Returns true only when all of them succeeded. */
+async function reconcileAtaLines(reason: string): Promise<boolean> {
+  const atas = listAtaDevices(db);
+  let ok = 0;
+  let fail = 0;
+  for (const ata of atas) {
+    const sync = await syncAtaSipSecretToFreepbx(ata.sip_extension, ata.sip_password, {
+      sipServer: resolveAtaSipServer(ata, db) || "",
+      displayName: ata.display_name,
+      setupMode: ataSetupModeForDevice(db, ata),
+    });
+    if (sync.ok && !sync.skipped) ok += 1;
+    else if (!sync.ok) {
+      fail += 1;
+      console.warn(`[freepbx-sync] ${reason} fail ext=${ata.sip_extension} err=${sync.error}`);
+    }
+  }
+  if (ok || fail) {
+    console.log(`[freepbx-sync] ${reason}: ${ok} ok, ${fail} failed (${atas.length} ATA(s))`);
+  }
+  return fail === 0;
+}
+
+const publicIpWatch = createPublicIpWatch({
+  current: () => resolvePublicMediaIp(),
+  callsUp: () => Boolean(db.prepare(`SELECT 1 FROM call_logs WHERE ended_at IS NULL LIMIT 1`).get()),
+  resync: reconcileAtaLines,
+});
+
 server.listen(PORT, () => {
   console.log("");
   console.log(`PhoneHome → http://127.0.0.1:${PORT}`);
@@ -6863,28 +6862,14 @@ server.listen(PORT, () => {
   );
 
   // Automagic: push media_address / lan|remote mode for every ATA on boot so
-  // cousins never stay on a silent ring/no-audio FreePBX endpoint after a deploy.
+  // cousins never stay on a silent ring/no-audio FreePBX endpoint after a deploy,
+  // and again whenever the public address changes.
   if (freepbxSyncConfigured()) {
-    void (async () => {
-      const atas = listAtaDevices(db);
-      if (!atas.length) return;
-      let ok = 0;
-      let fail = 0;
-      for (const ata of atas) {
-        const sync = await syncAtaSipSecretToFreepbx(ata.sip_extension, ata.sip_password, {
-          sipServer: resolveAtaSipServer(ata, db) || "",
-          displayName: ata.display_name,
-          setupMode: ataSetupModeForDevice(db, ata),
-        });
-        if (sync.ok && !sync.skipped) ok += 1;
-        else if (!sync.ok) {
-          fail += 1;
-          console.warn(`[freepbx-sync] boot reconcile fail ext=${ata.sip_extension} err=${sync.error}`);
-        }
-      }
-      if (ok || fail) {
-        console.log(`[freepbx-sync] boot reconcile: ${ok} ok, ${fail} failed (${atas.length} ATA(s))`);
-      }
-    })().catch((e) => console.warn("[freepbx-sync] boot reconcile error:", (e as Error).message || e));
+    const check = () =>
+      publicIpWatch
+        .check()
+        .catch((e) => console.warn("[freepbx-sync] reconcile error:", (e as Error).message || e));
+    void check();
+    setInterval(check, 5 * 60_000).unref();
   }
 });

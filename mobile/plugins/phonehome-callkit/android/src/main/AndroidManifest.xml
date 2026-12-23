@@ -11,7 +11,7 @@
         <service
             android:name=".PhoneHomeCallService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall" />
+            android:foregroundServiceType="phoneCall|microphone" />
         <service
             android:name=".PhoneHomeFcmService"
             android:exported="false">

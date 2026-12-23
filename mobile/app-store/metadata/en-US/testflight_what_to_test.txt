@@ -1,14 +1,9 @@
 Welcome to the PhoneHome beta — the home phone, reborn for families.
 
-What's new in 1.0.1 — calls
-• Fixed a crash that could end a call with a "Call Failed" screen when either side hung up
-• Hold and hang-up from the house phone now reach a locked iPhone right away
-
-Also recent — smoother launch
-• Opening PhoneHome now shows the ringing rotary phone, then the speed dial animates in — no more Sign in flash or flicker
-• Prices and promo codes live on our website only; the app itself stays free
-• Privacy, Terms, and Support links in Parent settings go to the PhoneHome website
-• Welcome: switch to a different Mothership in one tap
+What's new in 1.0.2
+• Refreshed tutorial pictures and example text
+• Updated license details: PhoneHome is proprietary software
+• Minor fixes and polish
 
 GETTING STARTED
 1. Install from TestFlight, then open PhoneHome.
