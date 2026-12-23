@@ -8,7 +8,6 @@ import {
   type VoipPushPayload,
 } from "./apnsVoip.js";
 import { invalidateSelfHostPushToken, selfHostPushToken } from "./controlPlaneClient.js";
-import { getManagedEntitlements } from "./managedEntitlements.js";
 import { serviceUrls } from "./serviceUrls.js";
 
 function base64url(input: Buffer | string): string {
@@ -24,9 +23,10 @@ type GatewayConfig =
   | { url: string; mode: "selfhost" };
 
 /**
- * Managed Motherships authenticate with an instance secret (HS256). Self-hosted
- * Motherships authenticate with a short-lived token from the control plane,
- * issued while the trial or host license covers the push relay.
+ * A hub with MOTHERSHIP_INSTANCE_ID/SECRET (an id and secret the gateway operator
+ * added to the gateway's MOTHERSHIP_INSTANCE_SECRETS) signs its own requests
+ * (HS256). Self-hosted Motherships authenticate with a short-lived token from
+ * the control plane, which every registered Mothership gets for free.
  */
 function gatewayConfig(): GatewayConfig | null {
   const { pushGatewayUrl: url, controlUrl } = serviceUrls();
@@ -75,17 +75,13 @@ async function gatewayPush(
   }
   let bearer: string;
   if (cfg.mode === "managed") {
-    const entitlements = getManagedEntitlements();
-    if (entitlements && !entitlements.iosPush) {
-      return { ok: false, status: 402, reason: "ios-push-not-entitled" };
-    }
     bearer = instanceToken(cfg.instanceId, cfg.secret);
   } else {
     const token = await selfHostPushToken();
     if (!token) {
-      // Trial/license no longer covers the relay (or control unreachable): the app
-      // still rings while open; analog phones and voicemail are unaffected.
-      return { ok: false, status: 402, reason: "push-relay-not-entitled" };
+      // Control unreachable (or refused the request): the app still rings while
+      // open; analog phones and voicemail are unaffected.
+      return { ok: false, status: 503, reason: "push-relay-token-unavailable" };
     }
     bearer = token;
   }

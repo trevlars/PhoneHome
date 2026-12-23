@@ -78,7 +78,7 @@ mkdir -p "$BUNDLE"
 
 echo "==> npm install + build (server + web only — not control/gateway)"
 cd "$ROOT"
-# Host license control plane and APNs gateway are separate deployables; compiling
+# The control plane (push-relay tokens) and APNs gateway are separate deployables; compiling
 # them here pulls native deps (and breaks Windows runners that lack a matching VS).
 npm ci --workspace=server --workspace=web --include-workspace-root
 # Compile from scratch: tsc never deletes output, so an old server/dist keeps

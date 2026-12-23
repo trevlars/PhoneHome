@@ -43,7 +43,7 @@ jobs:
       - name: Build app + DMG
         env:
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
-          # Baked into server/dist/service-urls.json (push relay + license renewals).
+          # Baked into server/dist/service-urls.json (push relay).
           PHONEHOME_CONTROL_URL: ${{ vars.PHONEHOME_CONTROL_URL }}
           PUSH_GATEWAY_URL: ${{ vars.PUSH_GATEWAY_URL }}
         run: |

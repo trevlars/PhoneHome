@@ -1,8 +1,8 @@
 /**
  * Where this Mothership reaches PhoneHome's hosted services.
  *
- *   PHONEHOME_CONTROL_URL   control plane (license renewals, push-relay tokens,
- *                           billing portal). Falls back to CONTROL_PLANE_URL.
+ *   PHONEHOME_CONTROL_URL   control plane (push-relay tokens). Falls back to
+ *                           CONTROL_PLANE_URL.
  *   PUSH_GATEWAY_URL        push relay that rings closed iPhones.
  *
  * Release builds bake defaults into dist/service-urls.json (written by

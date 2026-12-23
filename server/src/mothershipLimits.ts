@@ -1,11 +1,11 @@
 /**
  * Mothership scale limits — keeps self-hosted instances family-sized.
  * Pod = household row; line = softphone/ATA line on this server.
- * Lines are what load the server, so self-hosted caps lines only; a Pod cap
- * applies only when MOTHERSHIP_MAX_PODS or a managed plan sets one.
+ * Lines are what load the server, so the default caps lines only; a Pod cap
+ * applies only when MOTHERSHIP_MAX_PODS sets one. These are load limits, not
+ * paid tiers: the host can raise them in the environment.
  */
 import type Database from "better-sqlite3";
-import { getManagedEntitlements } from "./managedEntitlements.js";
 
 export const DEFAULT_MAX_LINES = 50;
 export const DEFAULT_WARN_LINES = 40;
@@ -34,16 +34,12 @@ function readLimit<T extends number | null>(name: string, fallback: T): number |
 }
 
 export function getMothershipLimits(): MothershipLimits {
-  const managed = getManagedEntitlements();
-  const maxPods = readLimit("MOTHERSHIP_MAX_PODS", managed?.maxPods ?? null);
-  const warnPodsRaw = readLimit("MOTHERSHIP_WARN_PODS", managed?.warnPods ?? null);
+  const maxPods = readLimit("MOTHERSHIP_MAX_PODS", null);
+  const warnPodsRaw = readLimit("MOTHERSHIP_WARN_PODS", null);
   const warnPods =
     warnPodsRaw == null ? null : maxPods == null ? warnPodsRaw : Math.min(maxPods, warnPodsRaw);
-  const maxLines = readLimit("MOTHERSHIP_MAX_LINES", managed?.maxLines ?? DEFAULT_MAX_LINES);
-  const warnLines = Math.min(
-    maxLines,
-    readLimit("MOTHERSHIP_WARN_LINES", managed?.warnLines ?? DEFAULT_WARN_LINES)
-  );
+  const maxLines = readLimit("MOTHERSHIP_MAX_LINES", DEFAULT_MAX_LINES);
+  const warnLines = Math.min(maxLines, readLimit("MOTHERSHIP_WARN_LINES", DEFAULT_WARN_LINES));
   return { maxPods, warnPods, maxLines, warnLines };
 }
 

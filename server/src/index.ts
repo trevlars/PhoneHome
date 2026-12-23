@@ -228,21 +228,8 @@ import {
   previewImageUrl,
 } from "./invitePreview.js";
 import { getMothershipStats } from "./mothershipLimits.js";
-import {
-  activateHostLicense,
-  bootstrapHostLicenseFromEnv,
-  ensureTrialStarted,
-  ensureHostInstanceId,
-  getHostLicenseStatus,
-} from "./hostLicense.js";
-import {
-  billingPortalUrl,
-  checkForRenewedLicense,
-  configureControlPlane,
-  invalidateSelfHostPushToken,
-  selfHostPushRelayState,
-  startRenewalChecks,
-} from "./controlPlaneClient.js";
+import { ensureHostInstanceId } from "./instanceIdentity.js";
+import { configureControlPlane } from "./controlPlaneClient.js";
 import { callPushPayload, GENERIC_PUSH_CALLER, parsePushKey, sealPushFields } from "./pushCrypto.js";
 import { applyHostNetwork, readHostNetworkConfig } from "./hostNetworkSetup.js";
 import { departHousehold, exportHouseholdForMigrate, importHouseholdFromMigrate } from "./migrateMothership.js";
@@ -305,7 +292,6 @@ import {
   sendIosVoipPush,
 } from "./pushGatewayClient.js";
 import { fcmConfigured, sendFcmCall, sendFcmVoicemail } from "./fcmPush.js";
-import { refreshManagedEntitlements } from "./managedEntitlements.js";
 import { iceServers } from "./iceServers.js";
 
 /**
@@ -350,14 +336,6 @@ const WEB_DIR = path.join(ROOT, "web", "public");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = openDb(DB_PATH);
 const boot = bootstrapAdmin(db);
-void refreshManagedEntitlements().catch((error) => {
-  console.warn(`[control] initial entitlement refresh failed: ${(error as Error).message}`);
-});
-setInterval(() => {
-  void refreshManagedEntitlements().catch((error) => {
-    console.warn(`[control] entitlement refresh failed: ${(error as Error).message}`);
-  });
-}, 60_000).unref();
 const ataHostSync = syncAtaPublicSipHostsFromEnv(db);
 if (ataHostSync > 0) {
   console.log(`Synced ${ataHostSync} ATA sip_server row(s) to mothership host`);
@@ -435,10 +413,8 @@ function requireUser(req: express.Request, res: express.Response) {
   return user;
 }
 
-ensureTrialStarted(DATA_DIR);
-bootstrapHostLicenseFromEnv(DATA_DIR);
+ensureHostInstanceId(DATA_DIR);
 configureControlPlane(DATA_DIR);
-startRenewalChecks();
 try {
   prunePushKeys(db);
 } catch (e) {
@@ -446,8 +422,7 @@ try {
 }
 ensurePeerServerSchema(db);
 
-// License state is informational and host-only: nothing on this server is gated
-// on it (no locked mode). Health stays public, so it carries no license data.
+// Health stays public.
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
@@ -479,46 +454,8 @@ function mothershipInitialized(): boolean {
   return Boolean(db.prepare(`SELECT 1 FROM sessions LIMIT 1`).get());
 }
 
-/** Signed-in Mothership operator (host admin), without writing a response. */
-function requestIsMothershipOperator(req: express.Request): boolean {
-  const user = getSessionUser(db, sessionId(req));
-  if (!user) return false;
-  try {
-    assertMothershipOperator(db, user.id);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * True once anyone has ever signed in. Recorded as a one-way marker so the
- * first-run license window does not reopen when every session is later logged
- * out or expires (the sessions table alone would read as "first run" again).
- */
-function mothershipEverClaimed(): boolean {
-  if (db.prepare(`SELECT 1 FROM schema_migrations WHERE id = 'mothership_claimed'`).get()) return true;
-  if (!mothershipInitialized()) return false;
-  db.prepare(`INSERT OR IGNORE INTO schema_migrations (id, applied_at) VALUES ('mothership_claimed', ?)`).run(
-    new Date().toISOString()
-  );
-  return true;
-}
-
-/**
- * License details and actions are for the host only: first-run claim (before
- * anyone has ever signed in) or a signed-in operator. Loopback is deliberately
- * not trusted here — behind a local tunnel every visitor can look like
- * 127.0.0.1, and X-Forwarded-For is spoofable on direct connections. Kids,
- * grandparents, and other parents never see billing state.
- */
-function requestMayManageLicense(req: express.Request): boolean {
-  return !mothershipEverClaimed() || requestIsMothershipOperator(req);
-}
-
 app.get("/api/bootstrap", (req, res) => {
   const initialized = mothershipInitialized();
-  const license = requestMayManageLicense(req) ? getHostLicenseStatus(DATA_DIR) : null;
   let setupCode: string | null = null;
   // Loopback only — never expose the host setup code on a public hostname.
   if (!initialized && isLoopbackRequest(req)) {
@@ -540,7 +477,6 @@ app.get("/api/bootstrap", (req, res) => {
         ? "Enter the Mothership setup code to claim this server as the host."
         : "Use the printed setup code from server logs / HOST_CODE.txt on first boot",
     setupCode,
-    license,
     network,
   });
 });
@@ -598,47 +534,6 @@ app.post("/api/host/network", async (req, res) => {
     res.status(500).json({ error: (e as Error).message || "Could not save network settings" });
   }
 });
-
-const LICENSE_HOST_ONLY = { error: "Only the Mothership host can see or change the license" };
-
-app.get("/api/license", (req, res) => {
-  if (!requestMayManageLicense(req)) return res.status(403).json(LICENSE_HOST_ONLY);
-  res.json({ ...getHostLicenseStatus(DATA_DIR), pushRelay: selfHostPushRelayState() });
-});
-
-app.post("/api/license/activate", (req, res) => {
-  if (!requestMayManageLicense(req)) return res.status(403).json(LICENSE_HOST_ONLY);
-  const blob = String(req.body?.license || req.body?.key || "").trim();
-  if (!blob) return res.status(400).json({ error: "license required" });
-  const result = activateHostLicense(DATA_DIR, blob);
-  if (!result.ok) return res.status(400).json({ error: result.error });
-  // A "not entitled" answer from before the purchase must not keep background ringing off.
-  invalidateSelfHostPushToken();
-  res.json({ ...result.status, pushRelay: selfHostPushRelayState() });
-});
-
-/** Operator: fetch a renewed license from control now (renewals also arrive automatically). */
-app.post("/api/license/check-renewal", async (req, res) => {
-  if (!requestMayManageLicense(req)) return res.status(403).json(LICENSE_HOST_ONLY);
-  const result = await checkForRenewedLicense({ force: true });
-  res.json({
-    ...result,
-    status: result.status || getHostLicenseStatus(DATA_DIR),
-  });
-});
-
-/** Operator: Stripe customer portal (cancel, update card, invoices) for this Mothership's license. */
-app.post("/api/license/billing-portal", async (req, res) => {
-  // Signed-in operator only: the portal can cancel the host's subscription.
-  if (!requestIsMothershipOperator(req)) return res.status(403).json(LICENSE_HOST_ONLY);
-  const base = (process.env.PUBLIC_BASE_URL || "").trim().replace(/\/$/, "");
-  const result = await billingPortalUrl(/^https:\/\//i.test(base) ? `${base}/` : null);
-  if ("url" in result) return res.json(result);
-  res.status(result.status >= 400 && result.status < 600 ? result.status : 502).json({ error: result.error });
-});
-
-// No license gate here: calls, analog phones, voicemail, settings, invites,
-// push registration, export, and account deletion work in every license state.
 
 // 6-digit invite / guardian codes are guessable without a cap (~10⁶ space).
 const inviteCodeLimiter = createAttemptLimiter({ maxFailures: 10, windowMs: 15 * 60e3 });

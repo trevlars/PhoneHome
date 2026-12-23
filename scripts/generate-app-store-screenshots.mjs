@@ -93,12 +93,6 @@ async function nativeContext(browser, { viewport, scale, mothershipUrl, storage 
   const page = await context.newPage();
   page.on("pageerror", (err) => console.error("pageerror:", err.message));
   await emulateNativeIos(page, { mothershipUrl });
-  await page.addInitScript(() => {
-    // Operator-only trial notice; families never see it.
-    const style = document.createElement("style");
-    style.textContent = ".host-license-banner{display:none!important}";
-    document.addEventListener("DOMContentLoaded", () => document.head.appendChild(style));
-  });
   await page.addInitScript((kv) => {
     if (sessionStorage.getItem("__seeded")) return;
     sessionStorage.setItem("__seeded", "1");

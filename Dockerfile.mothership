@@ -18,7 +18,7 @@ RUN npm ci \
 
 COPY . .
 # Hosted-service URLs are baked into server/dist/service-urls.json at build time
-# (see server/scripts/write-service-urls.mjs); empty = no push relay / renewals.
+# (see server/scripts/write-service-urls.mjs); empty = no push relay.
 ARG PHONEHOME_CONTROL_URL=
 ARG PUSH_GATEWAY_URL=
 # The supervisor runs server/dist/index.js, so the server must be compiled here.

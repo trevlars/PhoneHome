@@ -28,9 +28,9 @@ if (!controlUrl && !pushGatewayUrl) {
   fs.rmSync(out, { force: true });
   console.log("[service-urls] no hosted-service URLs set at build time");
   if (process.env.GITHUB_ACTIONS === "true") {
-    // Release builds without these ship with no push relay and no automatic renewals.
+    // Release builds without these ship with no push relay.
     console.log(
-      "::warning title=Hosted-service URLs missing::Set repository variables PHONEHOME_CONTROL_URL and PUSH_GATEWAY_URL, or this build ships without the push relay and automatic renewals."
+      "::warning title=Hosted-service URLs missing::Set repository variables PHONEHOME_CONTROL_URL and PUSH_GATEWAY_URL, or this build ships without the push relay."
     );
   }
 } else {
