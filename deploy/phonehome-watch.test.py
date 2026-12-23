@@ -460,6 +460,14 @@ class RestoreTestTest(unittest.TestCase):
         self.assertIn("last passed 9 days ago", MOD.restore_problem(self.result(True, 9.2), self.NOW).text)
         self.assertIn("unreadable", MOD.restore_problem("{", self.NOW).text)
 
+    def test_a_new_install_waits_for_the_first_weekly_run(self) -> None:
+        self.assertIsNone(MOD.restore_problem(None, self.NOW, installed_at=self.NOW - 3600))
+        self.assertIsNone(MOD.restore_problem(None, self.NOW, installed_at=self.NOW - 8 * 86400))
+        late = MOD.restore_problem(None, self.NOW, installed_at=self.NOW - 8.5 * 86400)
+        self.assertIn("never run", late.text)
+        # A failed run still alerts at once, however new the install.
+        self.assertIn("failed", MOD.restore_problem(self.result(False, 0.1), self.NOW, installed_at=self.NOW - 3600).text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,8 @@ BACKUP_DAYS = 8
 # The weekly restore test (phonehome-restore-test) writes its result here.
 RESTORE_STATE = Path(os.environ.get("PHONEHOME_RESTORE_TEST_STATE", "/var/lib/phonehome/restore-test.json"))
 RESTORE_DAYS = 8
+# Installed by the deploy; its age gives a new install time for the first weekly run.
+RESTORE_TIMER = Path(os.environ.get("PHONEHOME_RESTORE_TEST_TIMER", "/etc/systemd/system/phonehome-restore-test.timer"))
 # Alert while the backup disk holds fewer than this many nights of new archives.
 BACKUP_NIGHTS = 3
 # Five seconds of audio sent to the house phone. Shorter calls prove nothing.
@@ -182,9 +184,16 @@ def backup_space_problem(free: int, nightly: int, nights: int = BACKUP_NIGHTS) -
     )
 
 
-def restore_problem(result: str | None, now: float) -> Problem | None:
-    """The weekly restore test never ran, failed, or is too old."""
+def restore_problem(result: str | None, now: float, installed_at: float | None = None) -> Problem | None:
+    """The weekly restore test never ran, failed, or is too old.
+
+    A test that has not run yet is only a problem once its timer has been
+    installed for longer than one weekly run should take (installed_at is the
+    timer file's time); a fresh deploy used to alert at once.
+    """
     if result is None:
+        if installed_at is not None and now - installed_at <= RESTORE_DAYS * DAY:
+            return None
         return Problem("restore-test", "The weekly backup restore test has never run.")
     try:
         data = json.loads(result)
@@ -551,7 +560,8 @@ def check_backup_space(_state: dict) -> list[Problem]:
 
 def check_restore_test(_state: dict) -> list[Problem]:
     result = RESTORE_STATE.read_text() if RESTORE_STATE.exists() else None
-    problem = restore_problem(result, time.time())
+    installed_at = RESTORE_TIMER.stat().st_mtime if RESTORE_TIMER.exists() else None
+    problem = restore_problem(result, time.time(), installed_at)
     return [problem] if problem else []
 
 
