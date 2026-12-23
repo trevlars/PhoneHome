@@ -266,6 +266,7 @@ test("privacy pillar holds across every generated file", () => {
   const modules = files.find((f) => f.name === "modules.conf")!.text;
   assert.match(modules, /^noload => res_pjsip_logger\.so$/m);
   assert.match(modules, /^noload => res_pjsip_history\.so$/m);
+  assert.match(modules, /^noload => res_pjsip_config_wizard\.so$/m);
   assert.match(files.find((f) => f.name === "http.conf")!.text, /^bindaddr=127\.0\.0\.1$/m);
   assert.match(files.find((f) => f.name === "manager.conf")!.text, /^enabled=no$/m);
   assert.match(files.find((f) => f.name === "cdr.conf")!.text, /^enable=no$/m);
