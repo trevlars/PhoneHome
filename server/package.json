@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "start:dev": "tsx src/index.ts",
     "start:prod": "node dist/index.js",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --import ./test/daytime-clock.mjs --test src/**/*.test.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",
