@@ -121,34 +121,6 @@ rm -f package-lock.json
 npm install --omit=dev --no-audit --no-fund
 (cd bridged && npm ci --omit=dev)
 
-echo "==> Embed Node.js ${NODE_VERSION}"
-mkdir -p "$BUNDLE/node"
-if [[ "$PLATFORM" == "win-x64" ]]; then
-  curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${WIN_ZIP}" -o "$STAGE/node.zip"
-  unzip -q "$STAGE/node.zip" -d "$STAGE"
-  mv "$STAGE/${NODE_TARBALL}/"* "$BUNDLE/node/"
-else
-  curl -fsSL "$NODE_URL" | tar -xJ -C "$STAGE"
-  mv "$STAGE/${NODE_TARBALL}"/* "$BUNDLE/node/"
-fi
-
-cp "$ROOT/deploy/mothership-bundle/INSTALL.md" "$BUNDLE/INSTALL.md"
-cp "$ROOT/deploy/mothership-bundle/START HERE.txt" "$BUNDLE/START HERE.txt"
-cp "$ROOT/deploy/mothership-bundle/install-mothership.sh" "$BUNDLE/install-mothership.sh"
-cp "$ROOT/deploy/mothership-bundle/phonehome-bundle-init.sh" "$BUNDLE/deploy/mothership-bundle/phonehome-bundle-init.sh"
-cp "$ROOT/deploy/mothership-bundle/phonehome-bundle-init.ps1" "$BUNDLE/deploy/mothership-bundle/phonehome-bundle-init.ps1"
-chmod +x "$BUNDLE/install-mothership.sh" "$BUNDLE/deploy/mothership-bundle/"*.sh 2>/dev/null || true
-
-if [[ "$PLATFORM" == "darwin-arm64" || "$PLATFORM" == "darwin-x64" ]]; then
-  cp "$ROOT/deploy/mothership-bundle/Install PhoneHome Mothership.command" \
-    "$BUNDLE/Install PhoneHome Mothership.command"
-  chmod +x "$BUNDLE/Install PhoneHome Mothership.command"
-fi
-
-if [[ "$PLATFORM" == "win-x64" ]]; then
-  cp "$ROOT/deploy/mothership-bundle/install-mothership.ps1" "$BUNDLE/install-mothership.ps1"
-fi
-
 # Print a bsdtar, 7z or zip command that can write a zip, best first. GNU tar
 # cannot: given -a and a .zip name it writes a plain tar. Git Bash puts GNU tar
 # first in PATH, so every win-x64 "zip" through v0.1.15 was a tar that Windows
@@ -190,6 +162,55 @@ zip_dir() {
   fi
   echo "==> zipped with $tool"
 }
+
+# unzip_here <archive.zip>: extract into the current directory with whatever
+# this machine has. Git Bash on GitHub's Windows runners no longer ships unzip
+# (the first v0.1.16 win-x64 build failed on it); bsdtar and 7z read zips too.
+unzip_here() {
+  local zip="$1" tool
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip"
+    return
+  fi
+  tool="$(zip_tool)" || tool=""
+  case "$tool" in
+    7z) 7z x -y -bd "$zip" >/dev/null ;;
+    zip | "")
+      local py
+      py="$(command -v python3 || command -v python)" || { echo "error: no unzip, bsdtar, 7z or python" >&2; return 1; }
+      "$py" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall()' "$zip"
+      ;;
+    *) "$tool" -xf "$zip" ;;
+  esac
+}
+
+echo "==> Embed Node.js ${NODE_VERSION}"
+mkdir -p "$BUNDLE/node"
+if [[ "$PLATFORM" == "win-x64" ]]; then
+  curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${WIN_ZIP}" -o "$STAGE/node.zip"
+  (cd "$STAGE" && unzip_here node.zip)
+  mv "$STAGE/${NODE_TARBALL}/"* "$BUNDLE/node/"
+else
+  curl -fsSL "$NODE_URL" | tar -xJ -C "$STAGE"
+  mv "$STAGE/${NODE_TARBALL}"/* "$BUNDLE/node/"
+fi
+
+cp "$ROOT/deploy/mothership-bundle/INSTALL.md" "$BUNDLE/INSTALL.md"
+cp "$ROOT/deploy/mothership-bundle/START HERE.txt" "$BUNDLE/START HERE.txt"
+cp "$ROOT/deploy/mothership-bundle/install-mothership.sh" "$BUNDLE/install-mothership.sh"
+cp "$ROOT/deploy/mothership-bundle/phonehome-bundle-init.sh" "$BUNDLE/deploy/mothership-bundle/phonehome-bundle-init.sh"
+cp "$ROOT/deploy/mothership-bundle/phonehome-bundle-init.ps1" "$BUNDLE/deploy/mothership-bundle/phonehome-bundle-init.ps1"
+chmod +x "$BUNDLE/install-mothership.sh" "$BUNDLE/deploy/mothership-bundle/"*.sh 2>/dev/null || true
+
+if [[ "$PLATFORM" == "darwin-arm64" || "$PLATFORM" == "darwin-x64" ]]; then
+  cp "$ROOT/deploy/mothership-bundle/Install PhoneHome Mothership.command" \
+    "$BUNDLE/Install PhoneHome Mothership.command"
+  chmod +x "$BUNDLE/Install PhoneHome Mothership.command"
+fi
+
+if [[ "$PLATFORM" == "win-x64" ]]; then
+  cp "$ROOT/deploy/mothership-bundle/install-mothership.ps1" "$BUNDLE/install-mothership.ps1"
+fi
 
 mkdir -p "$OUT_DIR"
 if [[ "$PLATFORM" == "win-x64" || "$PLATFORM" == darwin-* ]]; then
