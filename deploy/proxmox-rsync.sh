@@ -196,6 +196,9 @@ sync-phonehome-sip-cert.sh|pve|/usr/local/sbin/sync-phonehome-sip-cert.sh|755
 phonehome-watch.py|pve|/usr/local/sbin/phonehome-watch|755
 phonehome-watch.service|pve|/etc/systemd/system/phonehome-watch.service|644
 phonehome-watch.timer|pve|/etc/systemd/system/phonehome-watch.timer|644
+phonehome-restore-test.sh|pve|/usr/local/sbin/phonehome-restore-test|755
+phonehome-restore-test.service|pve|/etc/systemd/system/phonehome-restore-test.service|644
+phonehome-restore-test.timer|pve|/etc/systemd/system/phonehome-restore-test.timer|644
 phonehome-set-sip-secret.py|freepbx|/usr/local/sbin/phonehome-set-sip-secret|755
 phonehome-media-cache-clean.py|freepbx|/usr/local/sbin/phonehome-media-cache-clean|755
 phonehome-media-cache-clean.service|freepbx|/etc/systemd/system/phonehome-media-cache-clean.service|644
@@ -361,6 +364,9 @@ SYNC
   # Alerts the host when calls, phones, backups or disks break (docs/hosting.md).
   ssh -n "$PVE" "systemctl daemon-reload && systemctl enable --now phonehome-watch.timer >/dev/null 2>&1 || true"
   echo "phonehome-watch.timer: $(ssh -n "$PVE" "systemctl is-active phonehome-watch.timer" || true)"
+  # Restores the newest backups into a throwaway container every Sunday and checks them.
+  ssh -n "$PVE" "systemctl daemon-reload && systemctl enable --now phonehome-restore-test.timer >/dev/null 2>&1 || true"
+  echo "phonehome-restore-test.timer: $(ssh -n "$PVE" "systemctl is-active phonehome-restore-test.timer" || true)"
   # Asterisk keeps a copy of every prompt, greeting and message it plays. This
   # deletes them 10-15 minutes later (docs/privacy-security.md). A new or changed
   # cleaner runs at once, which also removes everything kept before it.
