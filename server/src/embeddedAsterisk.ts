@@ -670,7 +670,13 @@ export function embeddedLocalNets(env: NodeJS.ProcessEnv, lanMediaIp: string | n
 // Certificate
 // ---------------------------------------------------------------------------
 
-export type CertCheck = { ok: true; warnings: string[] } | { ok: false; error: string };
+/**
+ * ok:false means Asterisk could not use the pair at all (the TLS transport would
+ * not start, taking every adapter down). Expiry is reported, not refused: an
+ * expired pair still serves adapters that skip validation, and refusing it
+ * would change nothing for the ones that validate.
+ */
+export type CertCheck = { ok: true; expired: boolean; warnings: string[] } | { ok: false; error: string };
 
 /** Parse, match key to cert, check dates and (warn-only) the SIP hostname. */
 export function checkSipTlsCert(certPem: string, keyPem: string, opts: { host?: string | null; now?: number } = {}): CertCheck {
@@ -690,10 +696,10 @@ export function checkSipTlsCert(certPem: string, keyPem: string, opts: { host?: 
   const now = opts.now ?? Date.now();
   const warnings: string[] = [];
   const notAfter = Date.parse(cert.validTo);
-  if (Number.isFinite(notAfter) && notAfter < now) {
-    return { ok: false, error: `SIP TLS certificate expired ${cert.validTo}` };
-  }
-  if (Number.isFinite(notAfter) && notAfter - now < 14 * 86_400_000) {
+  const expired = Number.isFinite(notAfter) && notAfter < now;
+  if (expired) {
+    warnings.push(`SIP TLS certificate expired ${cert.validTo}; adapters that validate it will not register`);
+  } else if (Number.isFinite(notAfter) && notAfter - now < 14 * 86_400_000) {
     warnings.push(`SIP TLS certificate expires soon (${cert.validTo})`);
   }
   const host = String(opts.host || "").trim();
@@ -703,7 +709,7 @@ export function checkSipTlsCert(certPem: string, keyPem: string, opts: { host?: 
   if (cert.issuer === cert.subject) {
     warnings.push("SIP TLS certificate is self-signed (known debt: adapters must skip validation)");
   }
-  return { ok: true, warnings };
+  return { ok: true, expired, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,20 +1008,38 @@ export function createEmbeddedAsterisk(deps: EmbeddedAsteriskDeps) {
     result.lines = rendered.included.map((l) => ({ ext: l.ext, mode: l.mode, added: !previousExts.has(l.ext) }));
 
     try {
-      // Certificate pair first: pjsip.conf names it.
+      // Certificate pair first: pjsip.conf names it. A bad source pair never
+      // replaces a working one, and never blocks the line config below.
+      const installedPair = (): { certPem: string; keyPem: string } | null => {
+        const c = readIfExists(path.join(deps.configDir, CERT_NAME));
+        const k = readIfExists(path.join(deps.configDir, KEY_NAME));
+        return c !== null && k !== null ? { certPem: c, keyPem: k } : null;
+      };
       if (input.cert) {
         const digest = sha256(`${input.cert.certPem}\0${input.cert.keyPem}\0${input.cert.host || ""}`);
-        if (digest !== checkedCertDigest) {
-          const check = checkSipTlsCert(input.cert.certPem, input.cert.keyPem, { host: input.cert.host, now: now() });
-          if (!check.ok) throw new Error(check.error);
-          result.warnings.push(...check.warnings);
-          checkedCertDigest = digest;
+        const fresh = digest !== checkedCertDigest;
+        const check = checkSipTlsCert(input.cert.certPem, input.cert.keyPem, { host: input.cert.host, now: now() });
+        let install = check.ok;
+        if (!check.ok) {
+          if (!installedPair()) throw new Error(`${check.error}; no usable SIP TLS certificate is installed`);
+          if (fresh) result.warnings.push(`${check.error}; keeping the installed certificate`);
+        } else {
+          if (check.expired) {
+            const have = installedPair();
+            const haveCheck = have ? checkSipTlsCert(have.certPem, have.keyPem, { now: now() }) : null;
+            if (haveCheck?.ok && !haveCheck.expired) {
+              install = false;
+              if (fresh) result.warnings.push("SIP TLS certificate source is expired; keeping the installed certificate, which is not");
+            }
+          }
+          if (fresh) result.warnings.push(...check.warnings);
         }
+        checkedCertDigest = digest;
         const pairs: [string, string, number][] = [
           [CERT_NAME, input.cert.certPem, 0o644],
           [KEY_NAME, input.cert.keyPem, 0o640],
         ];
-        for (const [name, pem, mode] of pairs) {
+        for (const [name, pem, mode] of install ? pairs : []) {
           const file = path.join(deps.configDir, name);
           const have = readIfExists(file);
           if (have === null || sha256(have) !== sha256(pem)) {
@@ -1024,7 +1048,7 @@ export function createEmbeddedAsterisk(deps: EmbeddedAsteriskDeps) {
             result.written.push(name);
           }
         }
-      } else if (!fs.existsSync(path.join(deps.configDir, CERT_NAME)) || !fs.existsSync(path.join(deps.configDir, KEY_NAME))) {
+      } else if (!installedPair()) {
         throw new Error(
           `no SIP TLS certificate: set SIP_TLS_CERT_FILE and SIP_TLS_KEY_FILE (PEM), or place ${CERT_NAME} and ${KEY_NAME} in ${deps.configDir}`
         );

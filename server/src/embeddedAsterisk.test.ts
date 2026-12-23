@@ -343,14 +343,14 @@ test("site settings: ARI_PASS is required and validated, RTP range is checked", 
 
 const HAVE_OPENSSL = spawnSync("openssl", ["version"]).status === 0;
 
-function makeCert(cn: string): { certPem: string; keyPem: string } {
+function makeCert(cn: string, days = 30): { certPem: string; keyPem: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-embedded-cert-"));
   try {
     const r = spawnSync(
       "openssl",
       [
         "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
-        "-keyout", path.join(dir, "k.pem"), "-out", path.join(dir, "c.pem"), "-days", "30",
+        "-keyout", path.join(dir, "k.pem"), "-out", path.join(dir, "c.pem"), "-days", String(days),
         "-subj", `/CN=${cn}`, "-addext", `subjectAltName=DNS:${cn}`,
       ],
       { stdio: "ignore" }
@@ -374,6 +374,57 @@ test("certificate check: key must match, host mismatch and self-signed are warni
   const mismatch = checkSipTlsCert(a.certPem, b.keyPem);
   assert.deepEqual(mismatch, { ok: false, error: "SIP TLS key does not belong to the certificate" });
   assert.equal(checkSipTlsCert("garbage", a.keyPem).ok, false);
+  // Expired is a loud warning, not a refusal (the rig's own cert expired Dec 17).
+  const later = checkSipTlsCert(a.certPem, a.keyPem, { now: Date.now() + 60 * 86_400_000 });
+  assert.ok(later.ok && later.expired && later.warnings.some((w) => /expired/.test(w)));
+  const soon = checkSipTlsCert(a.certPem, a.keyPem, { now: Date.now() + 20 * 86_400_000 });
+  assert.ok(soon.ok && !soon.expired && soon.warnings.some((w) => /expires soon/.test(w)));
+});
+
+test("a bad certificate source never replaces a working pair and never blocks line changes", { skip: !HAVE_OPENSSL }, async () => {
+  const good = makeCert("rig.test", 365);
+  const t = setup({ cert: { ...good, host: null } });
+  try {
+    await boot(t);
+    const other = makeCert("rig.test");
+    // Key from another pair: unusable. The installed pair stays; the new line still lands.
+    t.state.cert = { certPem: good.certPem, keyPem: other.keyPem, host: null };
+    t.state.lines = [HOME, { ext: "2007", secret: "TestSecretNew00007", mode: "lan" }];
+    t.c.offset += 2000;
+    const r = await t.emb.reconcile("adapter saved");
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.written, [LINES_FILE]);
+    assert.ok(r.warnings.some((w) => /does not belong.*keeping the installed certificate/.test(w)));
+    assert.equal(fs.readFileSync(path.join(t.dir, KEY_NAME), "utf8"), good.keyPem);
+    assert.deepEqual(r.reloaded, ["module reload res_pjsip.so"]);
+    // An expired source does not replace an installed pair that is still valid.
+    const shortLived = makeCert("rig.test", 1);
+    t.state.cert = { ...shortLived, host: null };
+    t.c.offset += 2 * 86_400_000;
+    const r2 = await t.emb.reconcile("cert renewed");
+    assert.equal(r2.ok, true, r2.error);
+    assert.ok(!r2.written.includes(CERT_NAME));
+    assert.ok(r2.warnings.some((w) => /keeping the installed certificate, which is not/.test(w)));
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("with no usable certificate anywhere, nothing is written", { skip: !HAVE_OPENSSL }, async () => {
+  const a = makeCert("rig.test");
+  const b = makeCert("rig.test");
+  const t = setup({ cert: { certPem: a.certPem, keyPem: b.keyPem, host: null } });
+  try {
+    fs.rmSync(path.join(t.dir, CERT_NAME), { force: true });
+    fs.rmSync(path.join(t.dir, KEY_NAME), { force: true });
+    const r = await t.emb.reconcile("boot");
+    assert.equal(r.ok, false);
+    assert.equal(r.configWritten, false);
+    assert.match(r.error || "", /no usable SIP TLS certificate is installed/);
+    assert.ok(!fs.existsSync(path.join(t.dir, "pjsip.conf")));
+  } finally {
+    t.cleanup();
+  }
 });
 
 // ---------------------------------------------------------------------------
