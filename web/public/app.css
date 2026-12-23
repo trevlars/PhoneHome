@@ -23896,3 +23896,15 @@ html.capacitor-native .parent-jump a.is-on:active {
     background: color-mix(in srgb, var(--accent) 88%, #fff);
   }
 }
+
+/* PhoneHome unlock (docs/pricing.md): paid themes and ringers in the native apps. */
+.theme-opt.locked,
+.ringer-opt.locked {
+  opacity: 0.55;
+}
+.theme-opt.locked strong::after {
+  content: " · unlock";
+  font-weight: 500;
+  opacity: 0.8;
+}
+

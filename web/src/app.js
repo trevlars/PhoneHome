@@ -110,6 +110,12 @@ const UI_THEME_IDS_GRANDPARENT = [
   "highContrastDark",
 ];
 const UI_THEME_IDS = new Set(UI_THEMES.map((t) => t.id));
+/** Free everywhere: the default theme and the contrast themes, which are accessibility. */
+const FREE_UI_THEMES = new Set(["modern", "highContrast", "highContrastDark"]);
+/** Last known unlock state, so the native app picks its theme before the plugin answers. */
+const PLUS_CACHE_KEY = "kl_plus_unlocked";
+/** Shown only when the App Store or Play returned no localized prices. Round, never .99. */
+const PLUS_FALLBACK_PRICE = { personal: "$5", family: "$10", upgrade: "$5" };
 const UI_THEME_META = Object.fromEntries(UI_THEMES.map((t) => [t.id, t]));
 const UI_THEME_COLORS = {
   modern: "#0e1a15",
@@ -1177,9 +1183,38 @@ function isUnauthorizedError(err) {
 
 document.documentElement.classList.toggle("ph-standalone", isPhoneHomeStandalone());
 
+/**
+ * PhoneHome's one-time unlock (docs/pricing.md): ringing when the app is closed plus the extra
+ * themes and ringers. Sold only in the native apps; everything the web app does stays free.
+ * An app from before the unlock (no getPlusStatus) counts as unlocked.
+ */
+function plusUnlocked() {
+  if (!isNativeAppShell()) return false;
+  let plus = null;
+  let legacy = false;
+  try {
+    plus = state.plus;
+    legacy = state.plusLegacy;
+  } catch {
+    // state is not initialised yet during startup; fall back to the cached answer.
+  }
+  if (legacy) return true;
+  if (plus) return Boolean(plus.ringsWhenClosed);
+  return localStorage.getItem(PLUS_CACHE_KEY) !== "0";
+}
+
+function themeAllowed(id) {
+  return FREE_UI_THEMES.has(id) || plusUnlocked();
+}
+
+function showPlusUpsell(what) {
+  if (!isNativeAppShell()) return;
+  setFlash(`${what === "ringers" ? "Extra ringers" : "Extra themes"} come with the PhoneHome unlock: Parent → This phone.`, "info");
+}
+
 function getUiTheme() {
   const t = localStorage.getItem(UI_THEME_KEY) || "modern";
-  return UI_THEME_IDS.has(t) ? t : "modern";
+  return UI_THEME_IDS.has(t) && themeAllowed(t) ? t : "modern";
 }
 
 function uiThemeLabel(theme = getUiTheme()) {
@@ -1195,6 +1230,10 @@ function applyUiTheme(theme) {
 
 function setUiTheme(theme) {
   const t = UI_THEME_IDS.has(theme) ? theme : "modern";
+  if (!themeAllowed(t)) {
+    showPlusUpsell("themes");
+    return false;
+  }
   localStorage.setItem(UI_THEME_KEY, t);
   applyUiTheme(t);
   refreshAvatarPalettes();
@@ -1270,22 +1309,25 @@ function themesForPicker(opts = {}) {
 function uiThemeSelectorHtml(opts = {}) {
   const { bare = false, setup = false, grandparent = false } = opts;
   const current = getUiTheme();
-  const themes = themesForPicker({ grandparent });
+  const native = isNativeAppShell();
+  const themes = themesForPicker({ grandparent }).filter(({ id }) => native || FREE_UI_THEMES.has(id));
   const grid = `
       <div class="theme-grid${grandparent ? " gp-theme-grid" : ""}" role="group" aria-label="${
         grandparent ? "How it looks" : "Themes"
       }">
         ${themes
           .map(
-            ({ id, label, detail }) =>
-              `<button type="button" class="theme-opt ${current === id ? "on" : ""}" data-ui-theme="${id}" aria-pressed="${current === id}">
+            ({ id, label, detail }) => {
+              const locked = !themeAllowed(id);
+              return `<button type="button" class="theme-opt ${current === id ? "on" : ""}${locked ? " locked" : ""}" data-ui-theme="${id}" aria-pressed="${current === id}">
               <span class="theme-swatch theme-swatch-${id}" aria-hidden="true"></span>
               <strong>${label}</strong>
-              <span>${detail}</span>
-            </button>`
+              <span>${locked ? "With the unlock" : detail}</span>
+            </button>`;
+            }
           )
           .join("")}
-      </div>`;
+      </div>${native ? "" : `<p class="tiny">More themes come with the PhoneHome app.</p>`}`;
   if (bare) return grid;
   let wrapCls = "parent-field ui-theme-field";
   let headTag = "h3";
@@ -1355,7 +1397,7 @@ function bindUiThemeSelector(scope = document, opts = {}) {
       e.preventDefault();
       e.stopPropagation();
       const theme = btn.getAttribute("data-ui-theme");
-      setUiTheme(theme);
+      if (setUiTheme(theme) === false) return;
       scope.querySelectorAll("[data-ui-theme]").forEach((b) => {
         const on = b.getAttribute("data-ui-theme") === theme;
         b.classList.toggle("on", on);
@@ -1840,6 +1882,10 @@ function tutorialTreeHouseHouseHtml() {
 }
 
 const state = {
+  /** The one-time unlock as the native app reports it (null until known). */
+  plus: null,
+  /** A native app from before the unlock: treat everything as unlocked. */
+  plusLegacy: false,
   sessionId: localStorage.getItem("kl_session") || "",
   user: null,
   households: [],
@@ -5889,6 +5935,149 @@ async function nativeCallKitInvoke(method, args = {}) {
   const fn = kit?.[method];
   if (typeof fn === "function") return fn(args);
   throw new Error(`${method} missing — rebuild the phone app`);
+}
+
+/** Ring sounds. The 90s bell is free; the rest come with the unlock, in the native apps only. */
+function ringerOptionsHtml(stored, attr) {
+  const native = isNativeAppShell();
+  const unlocked = plusUnlocked();
+  const active = unlocked ? stored || "classic" : "classic";
+  return [
+    ["classic", "90s bell"],
+    ["chirp", "Chirp"],
+    ["modern", "Modern"],
+    ["chime", "Soft chime"],
+    ["urgent", "Urgent pulse"],
+  ]
+    .filter(([id]) => id === "classic" || native)
+    .map(([id, label]) => {
+      const locked = id !== "classic" && !unlocked;
+      return `<button type="button" class="ringer-opt ${active === id ? "on" : ""}${locked ? " locked" : ""}" ${attr}="${id}"${
+        locked ? ' data-locked="1"' : ""
+      }>${label}${locked ? " · unlock" : ""}</button>`;
+    })
+    .join("");
+}
+
+/** Read the unlock from the native app. An app without getPlusStatus predates the unlock. */
+async function loadPlusStatus() {
+  if (!isNativeAppShell()) return;
+  try {
+    setPlusStatus(await nativeCallKitInvoke("getPlusStatus"));
+  } catch (e) {
+    const msg = String(e?.message || e || "");
+    if (/not implemented|unimplemented|missing/i.test(msg)) {
+      state.plusLegacy = true;
+      render();
+    } else {
+      console.warn("[plus] status", msg);
+    }
+  }
+}
+
+function setPlusStatus(status) {
+  if (!status || typeof status !== "object") return;
+  const products =
+    Array.isArray(status.products) && status.products.length ? status.products : state.plus?.products || [];
+  state.plus = { ...status, products };
+  state.plusLegacy = false;
+  try {
+    localStorage.setItem(PLUS_CACHE_KEY, status.ringsWhenClosed ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
+  applyUiTheme(getUiTheme());
+  render();
+}
+
+async function purchasePlus(kind) {
+  try {
+    setPlusStatus(await nativeCallKitInvoke("purchasePlus", { kind }));
+    if (state.plus?.ringsWhenClosed) {
+      setFlash(kind === "trial" ? "Free trial started" : "Thank you. PhoneHome is unlocked.", "ok");
+    }
+  } catch (e) {
+    setFlash(String(e?.message || "The purchase did not complete."), "error");
+  }
+}
+
+async function restorePlus() {
+  try {
+    setPlusStatus(await nativeCallKitInvoke("restorePlus"));
+    setFlash(state.plus?.tier && state.plus.tier !== "none" ? "Purchases restored" : "No PhoneHome purchase on this account", "info");
+  } catch (e) {
+    setFlash(String(e?.message || "Restore did not complete."), "error");
+  }
+}
+
+function plusText(value) {
+  return String(value ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+}
+
+function plusDaysLeft(ms) {
+  const days = Math.max(0, Math.ceil((Number(ms) - Date.now()) / 86400000));
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+/**
+ * This phone: the one-time unlock (docs/pricing.md), native apps only. Apple requires the trial
+ * terms (length, what stops, what it costs after) before the trial starts. Play family sharing
+ * for in-app products is unverified, so Android sells the personal unlock only for now.
+ */
+function plusCardHtml() {
+  if (!isNativeAppShell() || state.plusLegacy) return "";
+  const head = `<h3 class="parent-subhead">Ring when PhoneHome is closed</h3>`;
+  const p = state.plus;
+  if (!p) return `<div class="parent-field" id="plus-field">${head}<p class="tiny">Checking…</p></div>`;
+  const familyOffered = !isNativeAndroidShell();
+  const price = (kind) => plusText(p.products?.find((x) => x.kind === kind)?.price || PLUS_FALLBACK_PRICE[kind]);
+  const open = !p.grandfathered && p.tier === "none";
+  let status = "Not unlocked.";
+  if (p.grandfathered) status = "Included: you had PhoneHome before the unlock existed.";
+  else if (p.tier === "family") status = "Unlocked for your family.";
+  else if (p.tier === "personal") status = "Unlocked for you.";
+  else if (p.trialActive) status = `Free trial: ${plusDaysLeft(p.trialEndsAt)} left.`;
+  else if (p.trialUsed) status = "Your free trial has ended.";
+  const offer = familyOffered
+    ? `${price("personal")} once for you, or ${price("family")} once for your family with Family Sharing`
+    : `${price("personal")} once`;
+  const buttons = [];
+  if (open && !p.trialUsed) {
+    buttons.push(`<button type="button" class="primary" data-plus-buy="trial">Start 30-day free trial</button>`);
+  }
+  if (open) {
+    buttons.push(
+      `<button type="button" class="${p.trialUsed ? "primary" : "ghost"}" data-plus-buy="personal">For you · ${price("personal")}</button>`
+    );
+    if (familyOffered) {
+      buttons.push(`<button type="button" class="ghost" data-plus-buy="family">For your family · ${price("family")}</button>`);
+    }
+  }
+  if (familyOffered && !p.grandfathered && p.tier === "personal") {
+    buttons.push(`<button type="button" class="ghost" data-plus-buy="upgrade">Upgrade to family · ${price("upgrade")}</button>`);
+  }
+  const terms =
+    open && !p.trialUsed
+      ? ` The free trial lasts 30 days. When it ends, ringing when closed and the extra themes and ringers stop unless you buy: ${offer}. No subscription.`
+      : open
+        ? ` One-time purchase, no subscription: ${offer}.`
+        : "";
+  return `<div class="parent-field" id="plus-field">
+    ${head}
+    <p class="tiny"><strong>${plusText(status)}</strong></p>
+    <p class="tiny">With the unlock, calls ring on your lock screen even when PhoneHome is closed, and the extra themes and ringers turn on. Without it, calls still work with the app open, and a closed app gets a notification to open it.${terms}</p>
+    ${buttons.length ? `<div class="btn-row">${buttons.join("")}</div>` : ""}
+    <button type="button" class="ghost" data-plus-restore style="margin-top:8px">Restore purchases</button>
+  </div>`;
+}
+
+function bindPlusCard() {
+  document.querySelectorAll("[data-plus-buy]").forEach((btn) => {
+    btn.onclick = () => void purchasePlus(btn.getAttribute("data-plus-buy"));
+  });
+  document.querySelectorAll("[data-plus-restore]").forEach((btn) => {
+    btn.onclick = () => void restorePlus();
+  });
 }
 
 /**
@@ -10519,6 +10708,7 @@ function householdRingVolume() {
 }
 
 function householdRingerStyle() {
+  if (!plusUnlocked()) return "classic";
   const s = state.households[0]?.ringer_style || "classic";
   return ["classic", "chirp", "modern", "chime", "urgent"].includes(s) ? s : "classic";
 }
@@ -19985,18 +20175,7 @@ function renderProfile() {
           <input id="profile-ring-volume" type="range" min="0" max="100" step="5" value="${ringVol}" />
           <label style="margin-top:10px">Ring sound</label>
           <div class="ringer-grid">
-            ${[
-              ["classic", "90s bell"],
-              ["chirp", "Chirp"],
-              ["modern", "Modern"],
-              ["chime", "Soft chime"],
-              ["urgent", "Urgent pulse"],
-            ]
-              .map(
-                ([id, label]) =>
-                  `<button type="button" class="ringer-opt ${(hh?.ringer_style || "classic") === id ? "on" : ""}" data-profile-ringer="${id}">${label}</button>`
-              )
-              .join("")}
+            ${ringerOptionsHtml(hh?.ringer_style, "data-profile-ringer")}
           </div>
           <div class="btn-row two" style="margin-top:10px">
             <button class="primary" id="profile-save-ringer">Save ringer</button>
@@ -20197,6 +20376,10 @@ function renderProfile() {
   });
   document.querySelectorAll("[data-profile-ringer]").forEach((btn) => {
     btn.onclick = () => {
+      if (btn.dataset.locked) {
+        showPlusUpsell("ringers");
+        return;
+      }
       document.querySelectorAll("[data-profile-ringer]").forEach((b) => b.classList.remove("on"));
       btn.classList.add("on");
     };
@@ -21626,6 +21809,7 @@ function renderGrandparentSettings() {
               }`
         }.</p>
         <button type="button" class="ghost btn-block" id="gp-open-profile">Picture &amp; ringtone</button>
+        ${preview ? "" : plusCardHtml()}
         ${
           preview
             ? ""
@@ -22309,18 +22493,7 @@ function renderControls() {
           <input id="ring-volume" type="range" min="0" max="100" step="5" value="${ringVol}" />
           <label style="margin-top:10px">Ring sound</label>
           <div class="ringer-grid">
-            ${[
-              ["classic", "90s bell"],
-              ["chirp", "Chirp"],
-              ["modern", "Modern"],
-              ["chime", "Soft chime"],
-              ["urgent", "Urgent pulse"],
-            ]
-              .map(
-                ([id, label]) =>
-                  `<button type="button" class="ringer-opt ${(hh.ringer_style || "classic") === id ? "on" : ""}" data-ringer="${id}">${label}</button>`
-              )
-              .join("")}
+            ${ringerOptionsHtml(hh.ringer_style, "data-ringer")}
           </div>
           <div class="btn-row two" style="margin-top:10px">
             <button class="primary" id="save-ringer">Save ringer</button>
@@ -22328,6 +22501,7 @@ function renderControls() {
           </div>
         </div>
         ${iosCallKitToggleHtml("ios-callkit")}
+        ${plusCardHtml()}
         ${
           isNativeAppShell() || Boolean(nativePlugin()?.getMothershipUrl)
             ? `<div class="parent-field" id="mothership-url-field">
@@ -23243,6 +23417,10 @@ ${
   });
   document.querySelectorAll("[data-ringer]").forEach((btn) => {
     btn.onclick = () => {
+      if (btn.dataset.locked) {
+        showPlusUpsell("ringers");
+        return;
+      }
       document.querySelectorAll("[data-ringer]").forEach((b) => b.classList.remove("on"));
       btn.classList.add("on");
     };
@@ -26082,6 +26260,8 @@ function render() {
   syncPhoneHomeLock();
   paintToast();
   paintCallLayer();
+  // The unlock card appears in Parent → This phone and in the grandparent settings.
+  bindPlusCard();
 }
 
 /** Entrance motion runs only on a real route change — presence/refresh re-renders stay still. */
@@ -27407,6 +27587,7 @@ async function bootIosCallKit() {
       if (isNativeAndroidShell()) await registerAndroidFcmToken(token);
       else await registerIosVoipToken(token);
     });
+    await kit.addListener("plusStatus", (ev) => setPlusStatus({ ...ev }));
     await kit.addListener("voipTokenInvalid", async () => {
       lastIosVoipToken = "";
       await clearRegisteredVoipTokens();
@@ -27504,6 +27685,7 @@ async function bootIosCallKit() {
     } catch (e) {
       console.warn("[ios] registerVoIP failed", e);
     }
+    await loadPlusStatus();
     try {
       await kit.requestBadgePermission?.();
     } catch (e) {
