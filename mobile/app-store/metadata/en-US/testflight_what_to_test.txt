@@ -1,8 +1,7 @@
 Welcome to the PhoneHome beta — the home phone, reborn for families.
 
-What's new in 1.0.2
-• Refreshed tutorial pictures and example text
-• Updated license details: PhoneHome is proprietary software
+What's new in 1.0.3
+• Optional one-time unlock: ring when PhoneHome is closed, plus extra themes and ringers. 30-day free trial; buy once for you or for your family (Family Sharing). Installs from before this update keep it included.
 • Minor fixes and polish
 
 GETTING STARTED
@@ -21,6 +20,8 @@ PLEASE TEST
 • Hang up from either side, including a few seconds after answering → the call ends cleanly, with no "Call Failed" screen
 • House phone puts you on hold while your iPhone is locked → hold starts right away, and resuming brings audio back
 • Speed dial, invites, Parent controls
+• Parent → This phone → Ring when PhoneHome is closed: start the free trial, buy For you, upgrade to family, and Restore purchases (TestFlight purchases are free)
+• Without the unlock: close PhoneHome and have someone call → a notification to open PhoneHome instead of lock-screen ringing
 • Parent → This phone → Change Mothership address
 
 FEEDBACK
@@ -28,6 +29,6 @@ File issues on GitHub or reply to the tester thread with device model, iOS versi
 
 KNOWN LIMITATIONS
 • Fresh install: open PhoneHome once before expecting lock-screen Answer (VoIP token registration).
-• Use your own Mothership or an invite-only managed-pilot Mothership.
+• Host your own Mothership (free) or join a family's with an invite.
 
 Thank you for helping shape PhoneHome!
