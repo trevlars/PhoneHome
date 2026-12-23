@@ -31,7 +31,7 @@ jobs:
 
             | OS | File |
             | --- | --- |
-            | **macOS (Apple Silicon)** | **`PhoneHome-Mothership-*-macos.dmg`** menu bar app (see below) · or `*-darwin-arm64.zip` + `Install PhoneHome Mothership.command` |
+            | **macOS (Apple Silicon)** | **`PhoneHome-Mothership-*-macos.dmg`** menu bar app · or `*-darwin-arm64.zip` + `Install PhoneHome Mothership.command`. Both are signed and notarized by Apple and are added shortly after the other files. |
             | **macOS (Intel)** | Build from source (`docs/download-mothership.md`) |
             | **Linux x64** | `*-linux-x64.tar.gz` — `./install-mothership.sh` |
             | **Linux ARM64 (Raspberry Pi)** | `*-linux-arm64.tar.gz` — `./install-mothership.sh` |
@@ -81,8 +81,18 @@ jobs:
           chmod +x deploy/build-mothership-bundle.sh
           ./deploy/build-mothership-bundle.sh
 
+      # The Mac zip is signed and notarized on the maintainer's Mac
+      # (macos/Scripts/publish-notarized-mac.sh); the runner's unsigned copy is a test artifact.
       - name: Attach bundle to GitHub Release
+        if: matrix.platform != 'darwin-arm64'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           files: dist/phonehome-mothership-*
+
+      - name: Keep the unsigned Mac zip as a test artifact
+        if: matrix.platform == 'darwin-arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mothership-darwin-arm64-unsigned
+          path: dist/phonehome-mothership-*
