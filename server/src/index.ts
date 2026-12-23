@@ -6851,9 +6851,11 @@ app.post("/api/bridge/treehouse/leave", (req, res) => {
 /** Push every ATA line to FreePBX. Returns true only when all of them succeeded. */
 async function reconcileAtaLines(reason: string): Promise<boolean> {
   if (embeddedSip) {
-    // One config holds every line; the public IP change path re-resolves it.
-    const r = await embeddedSip.reconcile(reason);
-    return r.configWritten && r.skipped.length === 0 && r.missingEndpoints.length === 0;
+    // One config holds every line. Only boot and a confirmed public IP change
+    // come here, so look the address up again. A skipped line is that line's
+    // problem (Save and Download report it), not a failed sync to retry.
+    const r = await embeddedSip.reconcile(reason, { refreshPublicIp: true });
+    return r.configWritten && r.missingEndpoints.length === 0;
   }
   const atas = listAtaDevices(db);
   let ok = 0;

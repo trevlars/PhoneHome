@@ -782,6 +782,44 @@ test("remote reboot sends the authenticated check-sync NOTIFY and reports failur
   }
 });
 
+test("the public address is looked up at boot and on request only, and a repeated error is logged once", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-embedded-ast-"));
+  const c = clock();
+  const ast = fakeAsterisk(dir, c);
+  const refreshes: boolean[] = [];
+  const logs: string[] = [];
+  let fail: string | null = null;
+  const emb = createEmbeddedAsterisk({
+    configDir: dir,
+    cli: ast.cli,
+    now: c.now,
+    log: { log: (m: string) => logs.push(m), warn: (m: string) => logs.push(m) },
+    schedule: () => {},
+    load: async ({ refreshPublicIp }) => {
+      refreshes.push(refreshPublicIp);
+      if (fail) throw new Error(fail);
+      return { lines: [], site: site(dir), sources: SOURCES, cert: null };
+    },
+  });
+  try {
+    fs.mkdirSync(path.join(dir, "keys"), { recursive: true });
+    fs.writeFileSync(path.join(dir, CERT_NAME), "x\n");
+    fs.writeFileSync(path.join(dir, KEY_NAME), "x\n");
+    await emb.reconcile("boot");
+    await emb.reconcile("periodic");
+    await emb.reconcile("public IP changed", { refreshPublicIp: true });
+    await emb.reconcile("adapter saved");
+    assert.deepEqual(refreshes, [true, false, true, false]);
+    fail = "ARI_PASS must be set";
+    logs.length = 0;
+    for (let i = 0; i < 3; i++) await emb.reconcile("periodic");
+    assert.equal(logs.length, 1);
+    assert.match(logs[0]!, /periodic: error: ARI_PASS must be set/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("logs never contain a SIP or ARI password", async () => {
   const t = setup();
   try {

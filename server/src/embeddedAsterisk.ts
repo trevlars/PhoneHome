@@ -975,13 +975,13 @@ export function createEmbeddedAsterisk(deps: EmbeddedAsteriskDeps) {
     if (result.error) parts.push(`error: ${result.error}`);
     const line = parts.join("; ");
     if (!line) return;
-    // Retries repeat the same pending line every few seconds; say it once.
-    if (reason === "retry" && line === lastLogged) return;
+    // Retries and ticks repeat the same line; say it once until it changes.
+    if ((reason === "retry" || reason === "periodic") && line === lastLogged) return;
     lastLogged = line;
     (result.ok ? log.log : log.warn)(`[embedded-asterisk] ${reason}: ${line}`);
   }
 
-  async function doReconcile(reason: string): Promise<ReconcileResult> {
+  async function doReconcile(reason: string, opts: { refreshPublicIp?: boolean }): Promise<ReconcileResult> {
     const result: ReconcileResult = {
       ok: true,
       configWritten: false,
@@ -997,7 +997,7 @@ export function createEmbeddedAsterisk(deps: EmbeddedAsteriskDeps) {
 
     let input: EmbeddedInput;
     try {
-      input = await deps.load({ refreshPublicIp: !publicIpLoaded || reason === "public IP changed" });
+      input = await deps.load({ refreshPublicIp: !publicIpLoaded || Boolean(opts.refreshPublicIp) });
       publicIpLoaded = true;
     } catch (e) {
       // Leave every file as it is: dropping a working line because DNS or an
@@ -1190,8 +1190,13 @@ export function createEmbeddedAsterisk(deps: EmbeddedAsteriskDeps) {
     return result;
   }
 
-  function reconcile(reason: string): Promise<ReconcileResult> {
-    const run = chain.then(() => doReconcile(reason));
+  /**
+   * Bring the Asterisk config in line with the hub. refreshPublicIp: look the
+   * public address up again (boot and a confirmed change); otherwise the last
+   * address is reused, so one odd DNS answer cannot rewrite the transport.
+   */
+  function reconcile(reason: string, opts: { refreshPublicIp?: boolean } = {}): Promise<ReconcileResult> {
+    const run = chain.then(() => doReconcile(reason, opts));
     chain = run.catch(() => undefined);
     return run.then(
       (result) => {
