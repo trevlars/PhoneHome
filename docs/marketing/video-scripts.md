@@ -51,7 +51,7 @@ Shot lists for TikTok/Reels (short) and YouTube (long). Film on iPhone; vertical
 | Shot | VO |
 | ---- | -- |
 | Text overlay: Pinwheel ~$940 / 3yr | "Kid watches add up." |
-| Text: PhoneHome host $25/yr, joiners $0 | "One host. Whole family joins free." |
+| Text: PhoneHome is free to host, joiners $0 | "One host. Whole family joins free." |
 | Compare page screenshot | "Link in bio for full comparison." |
 
 *Include trademark disclaimer in caption, not necessarily in video.*
@@ -118,7 +118,7 @@ Expand script #8:
 3. How it works: Mothership, Pods, Circles (30 sec plain English)
 4. Privacy: no recording, decentralized, your server
 5. Honest limits: no 911, no PSTN
-6. CTA: TestFlight, trial, GitHub
+6. CTA: TestFlight, downloads, GitHub
 
 **Thumbnail:** Kid on landline or speed dial UI + "Private Family Phone" text in Fraunces.
 

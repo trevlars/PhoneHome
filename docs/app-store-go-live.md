@@ -42,7 +42,7 @@ Repo marketing stack: [`docs/marketing/`](../docs/marketing/). Community URLs: `
 
 ### Optional
 
-- [ ] First paid cloud pilots (`docs/managed-pilot.md`) after Stripe live prices + legal sign-off
+- [ ] One-time in-app purchases for native extras ($5 personal, $10 family, $5 upgrade; see [`pricing.md`](./pricing.md)). Not built.
 
 ---
 
@@ -90,11 +90,10 @@ these answers automatically.
 
 ## Price & positioning
 
-- App Store price tier: **Free**
-- No IAP required for calling on a self-hosted Mothership
-- Host license ($25/yr, 30-day trial) is sold only on the website — never in-app
-- Guideline 3.1.3(f) (free companion to a paid web service) bans calls to action for off-app purchase, **except on the US storefront** (3.1.1(a) / 3.1.3, 2025 update)
-- iOS shell reads the App Store storefront via StoreKit (`getStorefront`). `purchaseLinksAllowed()` in `web/src/app.js` shows prices, trial/buy links, referral codes, and Circle billing only when the storefront is `USA`; unknown or non-US → neutral "host on a Mac or home server" copy + Support link only
+- App Store price tier: **Free**. No in-app purchases yet; calling never needs one
+- The Mothership is free and nothing is sold on the website ([`pricing.md`](./pricing.md)). Planned one-time extras would be sold only through IAP
+- Guideline 3.1.3(f) bans calls to action for off-app purchase, **except on the US storefront** (3.1.1(a) / 3.1.3, 2025 update). Nothing off-app is for sale now, but the gate stays
+- iOS shell reads the App Store storefront via StoreKit (`getStorefront`). `purchaseLinksAllowed()` in `web/src/app.js` shows the free download link on the host card and Circle billing only when the storefront is `USA`; unknown or non-US → neutral "host on a Mac or home server" copy + Support link only
 - Keep the App Store description/promo text free of prices and buy links (metadata is shown in every storefront)
 - Amazon/eBay links for the HT801 adapter are physical goods (3.1.3(e)) — fine everywhere
 
@@ -106,7 +105,7 @@ Served from every Mothership (static files in `web/`):
 | -------------- | ------------------------------------------------ |
 | Privacy Policy | `https://phonehome.pages.dev/privacy.html` |
 | Support        | `https://phonehome.pages.dev/support.html` |
-| Marketing      | `https://phonehome.pages.dev/trial.html`   |
+| Marketing      | `https://phonehome.pages.dev/`             |
 | Terms          | `https://phonehome.pages.dev/terms.html`   |
 
 Fastlane metadata under `mobile/app-store/metadata/en-US/` should match. Lab softphone for Connect/review stays `https://mothership.example:8443`. Alternate ASC-safe paths on `:443` (`/privacy.html`, `/support.html`) still proxy via PVE Caddy if needed.

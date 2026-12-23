@@ -75,7 +75,7 @@ Use 5–10 hashtags per post; rotate to avoid spam flags.
 | -- | ----- |
 | App Store, free iPhone app, private family server | "Open source" or AGPL — PhoneHome is proprietary |
 | Encryption-first, no ads, no recording | PSTN, 911, or carrier replacement |
-| Competitor compare with disclaimer | Promise managed-pilot features as GA |
+| Competitor compare with disclaimer | Promise managed hosting (not offered) |
 | Honest "not emergency service" posts | Kid photos without release confirmation |
 
 Full legal gate: [`docs/commercial-legal-review.md`](../commercial-legal-review.md)

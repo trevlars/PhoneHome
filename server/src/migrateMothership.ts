@@ -160,7 +160,7 @@ export function exportHouseholdForMigrate(
       always_allow: a.always_allow,
     })),
     ataChecklist: [
-      "Start your own Mothership (trial or licensed) and note its HTTPS / SIP host.",
+      "Start your own Mothership (it is free) and note its HTTPS / SIP host.",
       "Restore your Pod in Parent → Start your own Mothership (or import the transfer).",
       "For ATA kids: download HT801 config on the NEW hub, upload on the box, reboot.",
       "Confirm SIP TLS + SRTP still forced (PhoneHome defaults).",

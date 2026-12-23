@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>PhoneHome Downloads — Mac, Windows, Linux, Home Assistant & Docker</title>
-    <meta name="description" content="Download the PhoneHome Mothership for Mac, Windows, Linux, Raspberry Pi, Home Assistant, Unraid, Docker, or Proxmox. Every download includes a 30-day free trial; the iPhone app is free." />
+    <meta name="description" content="Download the PhoneHome Mothership for Mac, Windows, Linux, Raspberry Pi, Home Assistant, Unraid, Docker, or Proxmox. The Mothership is free, and so is the iPhone app." />
     <meta name="keywords" content="PhoneHome download, HAOS PhoneHome, Docker family phone, Mothership install" />
     <meta name="author" content="Trevor Larsen Marketing LLC" />
     <meta name="robots" content="index,follow" />
@@ -17,12 +17,12 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:url" content="https://phonehome.pages.dev/downloads.html" />
     <meta property="og:title" content="PhoneHome Downloads — Mac, Windows, Linux, Home Assistant & Docker" />
-    <meta property="og:description" content="Download the PhoneHome Mothership for Mac, Windows, Linux, Raspberry Pi, Home Assistant, Unraid, Docker, or Proxmox. Every download includes a 30-day free trial; the iPhone app is free." />
+    <meta property="og:description" content="Download the PhoneHome Mothership for Mac, Windows, Linux, Raspberry Pi, Home Assistant, Unraid, Docker, or Proxmox. The Mothership is free, and so is the iPhone app." />
     <meta property="og:image" content="https://phonehome.pages.dev/icon-512.png" />
     <meta property="og:image:alt" content="PhoneHome Mothership mark" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="PhoneHome Downloads — Mac, Windows, Linux, Home Assistant & Docker" />
-    <meta name="twitter:description" content="Download the PhoneHome Mothership for Mac, Windows, Linux, Raspberry Pi, Home Assistant, Unraid, Docker, or Proxmox. Every download includes a 30-day free trial; the iPhone app is free." />
+    <meta name="twitter:description" content="Download the PhoneHome Mothership for Mac, Windows, Linux, Raspberry Pi, Home Assistant, Unraid, Docker, or Proxmox. The Mothership is free, and so is the iPhone app." />
     <meta name="twitter:image" content="https://phonehome.pages.dev/icon-512.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -38,16 +38,14 @@
   "name": "PhoneHome Mothership",
   "applicationCategory": "CommunicationApplication",
   "operatingSystem": "macOS, Windows, Linux, Raspberry Pi, Docker, Home Assistant OS, iOS (companion app)",
-  "url": "https://phonehome.pages.dev/trial.html",
+  "url": "https://phonehome.pages.dev/downloads.html",
   "downloadUrl": "https://github.com/trevlars/PhoneHome/releases/latest",
   "softwareVersion": "0.1.12",
   "offers": {
     "@type": "Offer",
-    "price": "25.00",
+    "price": "0",
     "priceCurrency": "USD",
-    "priceValidUntil": "2027-12-31",
-    "category": "Annual host license",
-    "description": "$25/year after 30-day free trial"
+    "description": "Free. The Mothership and the web app cost nothing, and families who join pay nothing."
   },
   "publisher": {
     "@type": "Organization",
@@ -77,7 +75,7 @@
       "availableLanguage": "English"
     }
   ],
-  "description": "Self-hosted family calling Mothership: private mesh, free softphones, any RJ11 analog via ATA, $25/year host license covering up to 50 phones."
+  "description": "Self-hosted family calling Mothership: private mesh, free softphones, any RJ11 analog via ATA. The Mothership is free and handles up to 50 phones."
 }
     </script>
     <script type="application/ld+json">
@@ -89,7 +87,7 @@
       "@type": "ListItem",
       "position": 1,
       "name": "PhoneHome",
-      "item": "https://phonehome.pages.dev/trial.html"
+      "item": "https://phonehome.pages.dev/"
     },
     {
       "@type": "ListItem",
@@ -107,10 +105,10 @@
   "mainEntity": [
     {
       "@type": "Question",
-      "name": "Which download is the free trial?",
+      "name": "Does the Mothership cost anything?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "All of them. Every Mothership download starts a 30-day free trial on first boot. Buy a $25/year license later and paste it into the same install — no reinstall."
+        "text": "No. Every download is the full Mothership, free. There is no trial, no license key, and nothing to buy."
       }
     },
     {
@@ -134,7 +132,7 @@
       "name": "Does the Mothership phone home to PhoneHome?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Only for two things: it checks your signed license on your own machine (no account lookup), and it uses our push relay so iPhones can ring. Calls, contacts, and call history never leave it."
+        "text": "Only for the push relay. To ring closed iPhones, it gets a short-lived relay token from our control server and sends pushes through our relay with caller details end-to-end encrypted. Calls, contacts, and call history never leave it."
       }
     },
     {
@@ -142,7 +140,7 @@
       "name": "How do I know what I’m installing?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Mac builds signed with our Developer ID are notarized by Apple. Installers are the builds published for the host license."
+        "text": "Mac builds signed with our Developer ID are notarized by Apple. Installers are the official builds published on GitHub Releases."
       }
     }
   ]
@@ -160,9 +158,7 @@
       </a>
       <nav class="site-nav" aria-label="Storefront">
         <a href="/">Home</a>
-        <a href="/trial.html">Trial</a>
         <a href="/compare.html">Compare</a>
-        <a href="/buy.html">License</a>
         <a href="/downloads.html" aria-current="page">Downloads</a>
         <a href="/privacy.html">Privacy</a>
         <a href="/support.html">Support</a>
@@ -178,9 +174,8 @@
         </div>
       </div>
       <p class="lede">
-        Every download is the full Mothership with a 30-day free trial built in. Keep it with a
-        <a href="/buy.html">$25/year license</a> — paste it into the same install. Only the host
-        downloads anything; families who join just need the app.
+        Every download is the full Mothership, and it’s free: no trial, no license key. Only the
+        host downloads anything; families who join just need the app.
       </p>
 
       <div class="answer-block">
@@ -192,7 +187,7 @@
 
       <div class="trust-row">
         <span class="chip">Your server</span>
-        <span class="chip">30-day trial built in</span>
+        <span class="chip">Free</span>
         <span class="chip">No account needed</span>
       </div>
 
@@ -255,31 +250,19 @@
         </div>
       </div>
 
-      <h2 class="section-title">After you pay</h2>
+      <h2 class="section-title">Keep it updated</h2>
       <div class="card">
-        <ol class="steps">
-          <li>
-            <strong>Buy the license</strong>
-            <a href="/buy.html">$25/year</a> on Stripe, using your Mothership instance ID.
-          </li>
-          <li>
-            <strong>Paste it in</strong>
-            Stripe emails a signed license. Paste it under Parent → Mothership (or the Home Assistant
-            add-on options).
-          </li>
-          <li>
-            <strong>Keep updating</strong>
-            Grab new releases from the same place. Your settings and family data carry over.
-          </li>
-        </ol>
+        <p class="fine" style="margin-top: 0">
+          Grab new releases from the same place. Your settings and family data carry over.
+        </p>
       </div>
 
       <h2 class="section-title">What the Mothership talks to</h2>
       <div class="pcard us">
         <h3>Your calls never leave it. Only two things reach PhoneHome:</h3>
         <ul>
-          <li><span class="mark yes" aria-hidden="true"></span><span><b>License check:</b> done on your own machine with a signed license — no account lookup</span></li>
-          <li><span class="mark yes" aria-hidden="true"></span><span><b>iPhone ringing:</b> a call ID and caller name pass through our push relay to Apple, and aren’t stored</span></li>
+          <li><span class="mark yes" aria-hidden="true"></span><span><b>Relay token:</b> about once a week the Mothership asks our control server for a short-lived push-relay token, sending only its instance ID</span></li>
+          <li><span class="mark yes" aria-hidden="true"></span><span><b>iPhone ringing:</b> a call ID and encrypted caller details pass through our push relay to Apple — the relay can’t read who called, and nothing is stored</span></li>
           <li><span class="mark yes" aria-hidden="true"></span><span><b>Everything else:</b> calls, contacts, call history, and voicemail stay on your Mothership</span></li>
         </ul>
         <p class="fine" style="margin: 0.5rem 0 0">
@@ -291,8 +274,8 @@
       <h2 class="section-title">Downloads FAQ</h2>
       <div class="faq">
         <details open>
-          <summary>Which download is the free trial?</summary>
-          <p>All of them. Every Mothership download starts a 30-day free trial on first boot. Buy a <a href="/buy.html">$25/year license</a> later and paste it into the same install — no reinstall.</p>
+          <summary>Does the Mothership cost anything?</summary>
+          <p>No. Every download is the full Mothership, free. There is no trial, no license key, and nothing to buy.</p>
         </details>
         <details>
           <summary>What does a family member who is joining need?</summary>
@@ -304,24 +287,23 @@
         </details>
         <details>
           <summary>Does the Mothership phone home to PhoneHome?</summary>
-          <p>Only for two things: it checks your signed license on your own machine (no account lookup), and it uses our push relay so iPhones can ring. Calls, contacts, and call history never leave it.</p>
+          <p>Only for the push relay. To ring closed iPhones, it gets a short-lived relay token from our control server and sends pushes through our relay with caller details end-to-end encrypted. Calls, contacts, and call history never leave it.</p>
         </details>
         <details>
           <summary>How do I know what I’m installing?</summary>
-          <p>Mac builds signed with our Developer ID are notarized by Apple. Installers are the builds published for the host license.</p>
+          <p>Mac builds signed with our Developer ID are notarized by Apple. Installers are the official builds published on GitHub Releases.</p>
         </details>
       </div>
 
       <div class="cta-row">
         <a class="btn" href="https://github.com/trevlars/PhoneHome/releases/latest" rel="noopener"><span class="mothership-glyph" aria-hidden="true"></span>Latest release</a>
-        <a class="btn ghost" href="/trial.html">How the trial works</a>
+        <a class="btn ghost" href="/compare.html">Compare costs</a>
         <a class="btn ghost" href="/support.html">Need help installing?</a>
       </div>
 
       <nav class="related" aria-labelledby="related-title">
         <h2 class="related-title" id="related-title">Keep exploring</h2>
         <div class="related-grid">
-          <a class="related-link" href="/trial.html"><b>Start the free trial</b><span>30 days, full features, no card needed to try.</span></a>
           <a class="related-link" href="https://github.com/trevlars/PhoneHome/blob/master/docs/self-host.md" rel="noopener"><b>Self-hosting guide</b><span>Step-by-step Mothership setup on GitHub.</span></a>
           <a class="related-link" href="/support.html"><b>Support</b><span>Setup help, common fixes, and how to reach us.</span></a>
           <a class="related-link" href="/privacy.html"><b>Privacy policy</b><span>Who holds what: PhoneHome, your Mothership, your phone.</span></a>
@@ -339,10 +321,8 @@
         <nav aria-label="Product">
           <p class="footer-h">Product</p>
           <a href="/">Home</a>
-          <a href="/trial.html">Free trial</a>
           <a href="/compare.html">Compare</a>
           <a href="/compare.html#what-it-costs">Savings</a>
-          <a href="/buy.html">Host license</a>
           <a href="/downloads.html">Downloads</a>
         </nav>
         <nav aria-label="Trust and legal">
@@ -362,8 +342,8 @@
         </nav>
       </div>
       <p class="footer-transparency">
-        PhoneHome is sold by Trevor Larsen Marketing LLC. The host pays $25/year (USD) after a
-        30-day free trial; families who join pay nothing. No ads, no tracking, no call recording —
+        PhoneHome is made by Trevor Larsen Marketing LLC. The Mothership and the web app are free, and
+        families who join pay nothing. No ads, no tracking, no call recording —
         your family’s calls live on a Mothership you or someone you trust runs.
       </p>
       <p class="footer-tm">

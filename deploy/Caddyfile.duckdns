@@ -29,7 +29,7 @@ mothership.example {
 
 mothership.example:8443 {
 	encode gzip
-	# Control plane (host license / Stripe) — free lab deploy on CT 122 :8791
+	# Control plane (push-relay tokens) — free lab deploy on CT 122 :8791
 	@control path /v1/*
 	handle @control {
 		reverse_proxy 192.168.2.106:8791

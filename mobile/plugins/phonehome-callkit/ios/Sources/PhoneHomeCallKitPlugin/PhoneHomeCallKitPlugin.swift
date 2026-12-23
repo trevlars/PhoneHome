@@ -54,6 +54,7 @@ public class PhoneHomeCallKitPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openInAppBrowser", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "consumeInviteLink", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getMothershipUrl", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getPushKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setMothershipUrl", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearMothershipUrl", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hideLaunchCover", returnType: CAPPluginReturnPromise),
@@ -366,6 +367,16 @@ public class PhoneHomeCallKitPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             call.resolve(["url": PhoneHomeInviteLink.consume()])
         }
+    }
+
+    /// Push payload key for the current Mothership (derived per Mothership from a device
+    /// secret that never leaves the Keychain). Empty when no Mothership is set. Never logged.
+    @objc func getPushKey(_ call: CAPPluginCall) {
+        guard let active = PhoneHomePushCrypto.activeKeyBase64() else {
+            call.resolve(["pushKey": "", "kid": ""])
+            return
+        }
+        call.resolve(["pushKey": active.key, "kid": active.kid])
     }
 
     @objc func getMothershipUrl(_ call: CAPPluginCall) {

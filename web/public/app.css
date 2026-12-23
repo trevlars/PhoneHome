@@ -22363,7 +22363,7 @@ html[data-theme] input[type="radio"] {
   gap: 8px;
 }
 
-/* Mothership operator claim — storefront green brand (matches macOS Preferences / trial). */
+/* Mothership operator claim — storefront green brand (matches macOS Preferences / downloads). */
 html.mothership-operator-ui {
   color-scheme: light;
   --ms-op-ink: #14201a;
@@ -22500,12 +22500,6 @@ html.mothership-operator-ui #app.gate-screen {
 
 .mothership-operator-onboard .ms-op-chip-ok {
   background: color-mix(in srgb, var(--ms-op-accent) 12%, #fff);
-}
-
-.mothership-operator-onboard .ms-op-chip-locked {
-  border-color: color-mix(in srgb, #c45c4a 40%, var(--ms-op-line));
-  background: #fdecea;
-  color: #8b4a2e;
 }
 
 .mothership-operator-onboard .step-dots span {
@@ -22711,30 +22705,6 @@ html.mothership-operator-ui .mothership-operator-onboard .auth-form > button.pri
 
 .mothership-operator-onboard .ms-op-other-https .auth-field {
   margin-top: 10px;
-}
-
-.mothership-operator-onboard .ms-op-license textarea {
-  width: 100%;
-  min-height: 4.5rem;
-  border: 1px solid var(--ms-op-line, var(--line));
-  background: #f7fbf8;
-  color: var(--ms-op-ink, var(--ink));
-  border-radius: 10px;
-  padding: 12px 14px;
-  font: inherit;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.85rem;
-  resize: vertical;
-  box-shadow: none;
-}
-
-.mothership-operator-onboard .ms-op-license-locked {
-  border-color: color-mix(in srgb, var(--danger, #c45c4a) 45%, var(--ms-op-line, #c5d9ce));
-  box-shadow: 0 4px 14px rgba(140, 50, 40, 0.08);
-}
-
-.mothership-operator-onboard .ms-op-license-locked .ms-op-section-title {
-  color: #8b4a2e;
 }
 .parent-subhead .mothership-term {
   white-space: nowrap;
@@ -23323,13 +23293,6 @@ html.has-ios-app-banner .app-handoff {
 
 .mothership-then {
   margin-top: 12px;
-}
-
-.mothership-cta-note {
-  margin: 8px 0 0;
-  text-align: center;
-  color: var(--muted);
-  opacity: 0.85;
 }
 
 .mothership-own-row {

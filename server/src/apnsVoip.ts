@@ -23,18 +23,25 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http2 from "node:http2";
 
+/**
+ * Push contents. Devices that registered a payload key get `v`/`kid`/`enc`
+ * (pushCrypto.ts) instead of cleartext handle/name/line ids.
+ */
 export type VoipPushPayload = {
   callId: string;
-  handle: string;
-  callerName: string;
+  handle?: string;
+  callerName?: string;
   fromLineId?: string;
   toLineId?: string;
+  v?: number;
+  kid?: string;
+  enc?: string;
 };
 
 export type AlertPushPayload = VoipPushPayload & {
   /** Notification title (default PhoneHome). */
   title?: string;
-  /** Notification body (default “Call from …”). */
+  /** Notification body (default “Incoming call”). Never put names here — the OS shows it as-is. */
   body?: string;
   /** Client routing: incoming_call (default) or voicemail. */
   type?: "incoming_call" | "voicemail" | string;
@@ -42,12 +49,30 @@ export type AlertPushPayload = VoipPushPayload & {
   badge?: number;
 };
 
+/** Custom keys shared by VoIP and alert bodies; empty values are omitted. */
+export function pushDataFields(payload: VoipPushPayload): Record<string, string | number> {
+  const out: Record<string, string | number> = { callId: payload.callId };
+  const add = (key: string, value: unknown, max: number) => {
+    const text = String(value ?? "").trim().slice(0, max);
+    if (text) out[key] = text;
+  };
+  if (payload.enc) {
+    out.v = Number(payload.v) || 1;
+    add("kid", payload.kid, 32);
+    add("enc", payload.enc, 4096);
+    return out;
+  }
+  add("handle", payload.handle, 160);
+  add("callerName", payload.callerName, 64);
+  add("fromLineId", payload.fromLineId, 160);
+  add("toLineId", payload.toLineId, 160);
+  return out;
+}
+
 /** Build APNs alert JSON body (exported for tests). */
 export function buildAlertPushBody(payload: AlertPushPayload): string {
-  const caller = (payload.callerName || "Family").trim().slice(0, 64) || "Family";
   const title = (payload.title || "PhoneHome").trim().slice(0, 64) || "PhoneHome";
-  const bodyText =
-    (payload.body || `Call from ${caller}`).trim().slice(0, 120) || `Call from ${caller}`;
+  const bodyText = (payload.body || "Incoming call").trim().slice(0, 120) || "Incoming call";
   const type = String(payload.type || "incoming_call").trim() || "incoming_call";
   const aps: Record<string, unknown> = {
     alert: { title, body: bodyText },
@@ -59,11 +84,15 @@ export function buildAlertPushBody(payload: AlertPushPayload): string {
   return JSON.stringify({
     aps,
     type,
-    callId: payload.callId,
-    handle: payload.handle,
-    callerName: caller,
-    fromLineId: payload.fromLineId || "",
-    toLineId: payload.toLineId || "",
+    ...pushDataFields(payload),
+  });
+}
+
+/** Build APNs VoIP (PushKit) JSON body (exported for tests). */
+export function buildVoipPushBody(payload: VoipPushPayload): string {
+  return JSON.stringify({
+    aps: { "content-available": 1 },
+    ...pushDataFields(payload),
   });
 }
 
@@ -317,14 +346,7 @@ export async function sendIosVoipPush(
 ): Promise<ApnsSendResult> {
   const cfg = loadConfig();
   const topic = `${(cfg?.bundleId || "app.phonehome.ios")}.voip`;
-  const body = JSON.stringify({
-    aps: { "content-available": 1 },
-    callId: payload.callId,
-    handle: payload.handle,
-    callerName: payload.callerName,
-    fromLineId: payload.fromLineId || "",
-    toLineId: payload.toLineId || "",
-  });
+  const body = buildVoipPushBody(payload);
   return sendWithEnvFallback({
     tokenHex: deviceTokenHex,
     topic,

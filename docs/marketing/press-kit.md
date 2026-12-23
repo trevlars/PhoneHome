@@ -17,8 +17,8 @@ One-pager for journalists, parent bloggers, and privacy writers.
 
 | | |
 | --- | --- |
-| **Price** | Host: $25/year after 30-day trial. Joiners: $0 |
-| **Capacity** | Up to 50 phones per license |
+| **Price** | Free: the Mothership and the web app cost nothing. Joiners: $0 |
+| **Capacity** | Up to 50 phones per Mothership |
 | **Platforms** | iOS (TestFlight), PWA, macOS/Linux/Windows Mothership, Home Assistant, Docker |
 | **Hardware** | Optional Grandstream HT801 + any RJ11 phone (~$40 ATA) |
 | **Encryption** | WebRTC DTLS-SRTP (apps); SIP TLS + SRTP (house phones) |
@@ -60,7 +60,7 @@ Add the publisher's name and a two-sentence bio here before sending this kit. Do
 - Allowlist-only calling and mutual approval between families
 - Analog house phones on a modern encrypted network
 - Parent controls without surveillance (activity metadata, not call content)
-- Self-hosted Mothership and the host-license model
+- Self-hosted Mothership, free to run
 
 ## Legal note
 

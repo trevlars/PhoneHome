@@ -46,7 +46,7 @@ Organic social calendar for Instagram, Facebook, and TikTok. Cross-post Reels to
 | --- | -------- | ------ | ------- | ----- |
 | 22 | YouTube | Tutorial | Set up your Mothership (10 min) | Screen recording |
 | 23 | IG/FB | Reel | User quote / testimonial (if available) or repeat best performer | — |
-| 24 | TikTok | 30s | "Join a family — you pay $0" | Trial page |
+| 24 | TikTok | 30s | "Join a family — you pay $0" | Downloads page |
 | 25 | All | Announce | Discord + Reddit links live | Community URLs |
 | 26 | IG | Story | Poll: "App or house phone?" | — |
 | 27 | TikTok | 15s | Activity log — who called, not what was said | `shot-activity.webp` |

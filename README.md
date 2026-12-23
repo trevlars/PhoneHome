@@ -106,9 +106,9 @@ Most parents **join** someone else's Mothership as a new Pod. You only run a Mot
 ### For hosts
 
 - **Self-host Mothership** — **HAOS add-on**, Docker / Unraid, Mac / Linux / Windows service, or **Proxmox VE** LXC
-- **30-day free trial** → **$25/year** host license ([`/trial`](web/src/trial.html) · [`/buy`](web/src/buy.html) · [`docs/host-license.md`](docs/host-license.md))
-- **Vs Tin Can (stack cost, late 2026):** Tin Can handset ~$135 + Party Line ~$9.99/mo (~$100–$120/yr); PhoneHome softphone free, or ~$40 HT801 + ~$10–$40 analog + **$25/yr** software (year-1 analog ≈ $75–$105)
-- **[Download bundles](https://phonehome.pages.dev/downloads.html)** — trial packages; paid updates while licensed · [GitHub Releases](https://github.com/trevlars/PhoneHome/releases/latest)
+- **Free** — the Mothership and the web app cost nothing: no license key, trial, or subscription, and calls never depend on payment. The push relay that rings closed iPhones is free too. See [`docs/pricing.md`](docs/pricing.md).
+- **Vs Tin Can (stack cost, late 2026):** Tin Can handset ~$135 + Party Line ~$9.99/mo (~$100–$120/yr); PhoneHome softphone free, or ~$40 HT801 + ~$10–$40 analog phone and no software cost (year-1 analog ≈ $50–$80)
+- **[Download bundles](https://phonehome.pages.dev/downloads.html)** — free; updates free for everyone · [GitHub Releases](https://github.com/trevlars/PhoneHome/releases/latest)
 - **HTTPS + TURN** guides — Cloudflare Tunnel, Caddy, coturn
 - **HT801 analog path** — FreePBX sync, one-tap provision, SIP TLS + SRTP forced
 - **Invite card PDF** — [`deploy/invite-card.html`](deploy/invite-card.html) for printing QR + code for relatives
@@ -120,7 +120,6 @@ Most parents **join** someone else's Mothership as a new Pod. You only run a Mot
 ### In progress
 
 - **iOS native app** (free — [App Store](https://apps.apple.com/app/id6804245868); [TestFlight](https://testflight.apple.com/join/4SWCTNec) for betas) — Capacitor + CallKit/PushKit. Connect accepts Mothership HTTPS or full share links. See [`docs/native-ios-callkit.md`](docs/native-ios-callkit.md).
-- **Host license** — 30-day trial, then **$25/year** for self-hosted Mothership (HAOS/Docker). Free iOS app. See [`docs/host-license.md`](docs/host-license.md).
 - **Mothership peering** — friend-intro households that later host their own box. See [`docs/family-mesh.md`](docs/family-mesh.md) and [`docs/migrate-mothership.md`](docs/migrate-mothership.md).
 
 ### Planned (not Stage 1)
@@ -261,8 +260,8 @@ CallKit is always on: calls ring on the lock screen like a phone call, so a pair
 | [`docs/ht801-lab.md`](docs/ht801-lab.md) | Grandstream HT801 analog lab |
 | [`docs/hosting.md`](docs/hosting.md) | Proxmox / VPS notes |
 | [`docs/mothership-unraid-proxmox.md`](docs/mothership-unraid-proxmox.md) | Unraid Docker + Proxmox VE installer |
-| [`docs/managed-mothership.md`](docs/managed-mothership.md) | Paid isolated cloud Mothership architecture + operations |
-| [`docs/managed-pilot.md`](docs/managed-pilot.md) | Invite-only paid pilot acceptance gate |
+| [`docs/pricing.md`](docs/pricing.md) | What's free (the Mothership, the web app, the push relay) and the planned in-app extras |
+| [`docs/managed-mothership.md`](docs/managed-mothership.md) | Running a Mothership on a VPS (managed hosting is not offered) |
 | [`docs/listen-in-future.md`](docs/listen-in-future.md) | Future listen-in constraints |
 | [`docs/hub-hardware-brief.md`](docs/hub-hardware-brief.md) | Stage 2 hardware SKUs |
 | [`docs/screenshots/README.md`](docs/screenshots/README.md) | Regenerate README screenshots |
@@ -343,7 +342,7 @@ PhoneHome is early but real — family-tested softphone flows, analog lab path, 
 
 Proprietary. Copyright © 2026 Trevor Larsen Marketing LLC. All rights reserved. See [`LICENSE`](LICENSE).
 
-The source is public so you can inspect what the Mothership does. That is not permission to copy, modify, or redistribute it. A Mothership host license is permission to run one instance.
+The source is public so you can inspect what the Mothership does. That is not permission to copy, modify, or redistribute it. Running the published Mothership builds is free.
 
 ## Trademarks
 

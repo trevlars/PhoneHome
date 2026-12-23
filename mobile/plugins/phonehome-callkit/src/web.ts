@@ -153,6 +153,10 @@ export class PhoneHomeCallKitWeb extends WebPlugin implements PhoneHomeCallKitPl
     return { url: '' };
   }
 
+  async getPushKey(): Promise<{ pushKey: string; kid: string }> {
+    return { pushKey: '', kid: '' };
+  }
+
   async getMothershipUrl(): Promise<{ url: string }> {
     try {
       return { url: localStorage.getItem(WEB_MOTHERSHIP_KEY) || '' };

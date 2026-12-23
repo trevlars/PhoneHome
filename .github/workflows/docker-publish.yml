@@ -41,6 +41,10 @@ jobs:
           context: .
           file: Dockerfile.mothership
           platforms: linux/amd64,linux/arm64
+          # Repository variables (Settings → Variables); kept out of the public source.
+          build-args: |
+            PHONEHOME_CONTROL_URL=${{ vars.PHONEHOME_CONTROL_URL }}
+            PUSH_GATEWAY_URL=${{ vars.PUSH_GATEWAY_URL }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
