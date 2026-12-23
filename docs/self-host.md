@@ -121,6 +121,8 @@ If the URL changes (new tunnel), edit `phonehome.env` and restart the service.
 
 Softphones work after steps above. For a **real RJ11 handset** you need FreePBX + port forwards.
 
+Experimental alternative: with `PHONEHOME_SIP_MODE=embedded` the hub configures plain Asterisk 22 on the same host itself, with no FreePBX, sync daemon or overlays. See [`embedded-asterisk.md`](./embedded-asterisk.md). It is off by default and so far tested only on the lab rig.
+
 ### FreePBX (separate VM recommended)
 
 1. Install [FreePBX](https://www.freepbx.org/) on a VM, LXC, or second machine on your LAN.
@@ -216,6 +218,7 @@ docker compose -f deploy/docker-compose.full.yml --profile turn --profile https 
 | `PUBLIC_BASE_URL` | HTTPS origin for invites and the app (required off-LAN) |
 | `SIP_PUBLIC_HOST` | Hostname in HT801 configs (defaults from `PUBLIC_BASE_URL`) |
 | `SIP_SERVER` | FreePBX LAN address |
+| `PHONEHOME_SIP_MODE` | `embedded`: the hub configures Asterisk on this host instead of syncing FreePBX ([`embedded-asterisk.md`](./embedded-asterisk.md)) |
 | `DATA_DIR` | SQLite + `HOST_CODE.txt` |
 | `TURN_URLS` / `TURN_USERNAME` / `TURN_CREDENTIAL` | coturn for cross-NAT calls |
 | `ATA_LAN_PUSH` | `1` home LAN; `0` cloud/VPS |
@@ -294,5 +297,6 @@ journalctl --user -u phonehome -f
 | [`hosting.md`](./hosting.md) | example lab topology (eero, Proxmox CTs) |
 | [`mothership-unraid-proxmox.md`](./mothership-unraid-proxmox.md) | Unraid Docker + Proxmox VE helper script |
 | [`ht801-lab.md`](./ht801-lab.md) | HT801 + FreePBX procedure |
+| [`embedded-asterisk.md`](./embedded-asterisk.md) | House phones without FreePBX (opt-in) |
 | [`family-mesh.md`](./family-mesh.md) | Invites, TreeHouse, federation plan |
 | [`privacy-security.md`](./privacy-security.md) | Encryption pillar |

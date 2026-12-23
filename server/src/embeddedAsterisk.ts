@@ -14,8 +14,9 @@
  *    Endpoint/dialplan files get a narrow module reload, only while no SIP call
  *    leg is up. The TLS transport and certificate are never reloaded
  *    (allow_reload=no): reloading res_pjsip after a cert change corrupted
- *    pjproject in production (9 crashes, Nov 10 - Dec 4 2026). Those changes
- *    restart Asterisk instead, and only when no channel exists.
+ *    pjproject in production (8 of the 9 crashes from Nov 10 to Dec 4 2026 came
+ *    the same morning as such a reload). Those changes restart Asterisk
+ *    instead, and only when no channel exists.
  *
  * Never logs file contents: the lines file and ari.conf hold secrets.
  */
