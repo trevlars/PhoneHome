@@ -166,8 +166,18 @@ import StoreKit
             case Self.upgradeId: kind = "upgrade"
             default: kind = "trial"
             }
-            return ["kind": kind, "price": product.displayPrice, "name": product.displayName]
+            return ["kind": kind, "price": Self.roundPrice(product), "name": product.displayName]
         }
+    }
+
+    /// "$5", not "$5.00": a whole amount drops the cents, in the storefront's own
+    /// currency and format. A price with cents keeps Apple's displayPrice.
+    static func roundPrice(_ product: Product) -> String {
+        var price = product.price
+        var whole = Decimal()
+        NSDecimalRound(&whole, &price, 0, .plain)
+        guard whole == product.price else { return product.displayPrice }
+        return product.price.formatted(product.priceFormatStyle.precision(.fractionLength(0)))
     }
 
     private func apply(_ next: Status) {

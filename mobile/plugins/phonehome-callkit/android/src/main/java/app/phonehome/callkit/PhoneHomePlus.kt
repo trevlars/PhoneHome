@@ -9,11 +9,14 @@ import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
 import com.android.billingclient.api.BillingResult
 import com.android.billingclient.api.PendingPurchasesParams
+import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import java.text.NumberFormat
+import java.util.Currency
 
 /**
  * PhoneHome's one-time unlocks on Android (docs/pricing.md); mirrors PhoneHomePlus.swift.
@@ -161,12 +164,30 @@ object PhoneHomePlus {
                 for (details in result.productDetailsList) {
                     list.put(JSObject().apply {
                         put("kind", kindOf(details.productId))
-                        put("price", details.oneTimePurchaseOfferDetails?.formattedPrice.orEmpty())
+                        put("price", details.oneTimePurchaseOfferDetails?.let { roundPrice(it) }.orEmpty())
                         put("name", details.name)
                     })
                 }
                 done(list)
             }
+        }
+    }
+
+    /**
+     * "$5", not "$5.00": a whole amount drops the cents, in Play's currency and the
+     * phone's number format. A price with cents keeps Play's formattedPrice.
+     */
+    private fun roundPrice(offer: ProductDetails.OneTimePurchaseOfferDetails): String {
+        val micros = offer.priceAmountMicros
+        if (micros % 1_000_000L != 0L) return offer.formattedPrice
+        return try {
+            NumberFormat.getCurrencyInstance().apply {
+                currency = Currency.getInstance(offer.priceCurrencyCode)
+                minimumFractionDigits = 0
+                maximumFractionDigits = 0
+            }.format(micros / 1_000_000L)
+        } catch (e: IllegalArgumentException) {
+            offer.formattedPrice
         }
     }
 
