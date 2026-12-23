@@ -239,7 +239,7 @@ cd mobile && npm install && npx cap sync ios && npx cap open ios
 
 Bundle id: `app.phonehome.ios` · Docs: [`docs/native-ios-callkit.md`](docs/native-ios-callkit.md) · [`mobile/README.md`](mobile/README.md)
 
-Default: **in-app calling** (tap notification → Answer in PhoneHome). Lock-screen CallKit is opt-in under Parent → This phone.
+CallKit is always on: calls ring on the lock screen like a phone call, so a paired Apple Watch and CarPlay should show them too (not yet checked on a device). See [`docs/native-ios-callkit.md`](docs/native-ios-callkit.md).
 
 ---
 
