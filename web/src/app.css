@@ -23776,6 +23776,1095 @@ html.capacitor-native .parent-jump a.is-on:active {
   background: var(--bg0);
 }
 
+/* ── Theme readability layer (Dec 2026 audit) ───────────────────────────────
+ * Themes are part of the paid unlock, so every one has to stay readable.
+ * scripts/theme-audit.mjs renders each theme on 32 screens and measures text
+ * against the pixels behind it (WCAG AA: 4.5:1 text, 3:1 large text).
+ *
+ * Shared rules first. Base components hard-code Modern's amber, pink and green,
+ * use the accent as a text color, and paint panels with the page's ink; on light
+ * or saturated themes those vanish. Each theme sets tokens for the surface the
+ * component sits on (Modern never reads them):
+ *   Home:    --chip-warn --chip-danger (house-phone and Quiet Time chips)
+ *   Parent:  --pill-ok --pill-danger, --action-muted --action-danger(-muted)
+ *   Panels:  --panel-warn --panel-danger --panel-ok --panel-accent (Analog Phone
+ *            status, setup checklist), --badge-accent, --icon-btn-ink,
+ *            --ghost-danger (outline Delete buttons)
+ *   Page:    --page-accent, --ready-ink, --kicker (call card)
+ *   Dial:    --cap-accent, --gp-tap-hint (grandparent "Tap once to call")
+ *   Fields:  --field-bg --field-ink --field-line --placeholder
+ *   Lists:   --avatar-fill --avatar-ink (initials avatars, some themes)
+ * Then one block per theme for what only it gets wrong.
+ * ─────────────────────────────────────────────────────────────────────────── */
+html[data-theme]:not([data-theme="modern"]) .kid-phone-status:is(.needs-setup, .needs-download, .waiting) {
+  color: var(--chip-warn, #c4a035);
+}
+html[data-theme]:not([data-theme="modern"]) .kid-phone-status.offline {
+  color: var(--chip-danger, #e07070);
+}
+/* Every theme, Modern too: the small line under "Set up house phone" was 92% opacity. */
+html .kid-phone-status-sub {
+  opacity: 1;
+}
+html[data-theme]:not([data-theme="modern"]) .status-chip.danger {
+  color: var(--chip-danger, #ffb4b4);
+}
+html[data-theme]:not([data-theme="modern"]) .parent-pill.is-on {
+  color: var(--pill-ok, var(--ok));
+}
+html[data-theme]:not([data-theme="modern"]) .parent-pill:is(.is-off, .is-quiet) {
+  color: var(--pill-danger, #ffb4b4);
+}
+html[data-theme]:not([data-theme="modern"]) .parent-action span {
+  color: var(--action-muted, var(--muted));
+}
+html[data-theme]:not([data-theme="modern"]) .parent-action.danger-tone.is-active strong {
+  color: var(--action-danger, #ffb4b4);
+}
+html[data-theme]:not([data-theme="modern"]) .parent-action.danger-tone.is-active span {
+  color: var(--action-danger-muted, var(--action-muted, var(--muted)));
+}
+html[data-theme]:not([data-theme="modern"]) .speed-tap-hint,
+html[data-theme]:not([data-theme="modern"]) .speed-slot.pad-familyroom .speed-name.familyroom-wordmark span {
+  color: var(--cap-accent, var(--accent));
+}
+html[data-theme]:not([data-theme="modern"]) .grandparent-chrome .speed-slot .speed-tap-hint,
+html[data-theme]:not([data-theme="modern"]) .grandparent-chrome .speed-slot.gp-call-ready .speed-tap-hint {
+  color: var(--gp-tap-hint, var(--cap-accent, var(--accent)));
+}
+html[data-theme]:not([data-theme="modern"]) .call-kicker {
+  color: var(--kicker, var(--accent));
+}
+html[data-theme]:not([data-theme="modern"]) .badge:is(.beta, .vip) {
+  color: var(--badge-accent, var(--accent));
+}
+/* Fields. The base input rule's eight :not()s outrank every theme's own input
+   styling, so no theme's field colors ever applied. Themes set --field-* instead. */
+html[data-theme]:not([data-theme="modern"]) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]), select, textarea) {
+  background-color: var(--field-bg, color-mix(in srgb, var(--neu-base) 88%, #000));
+  color: var(--field-ink, var(--ink));
+  border-color: var(--field-line, var(--line));
+}
+html[data-theme]:not([data-theme="modern"]) :is(input, textarea)[placeholder]::placeholder {
+  color: var(--placeholder, #a9a9a9);
+  -webkit-text-fill-color: var(--placeholder, #a9a9a9);
+  opacity: 1;
+}
+/* Status text inside panels: Analog Phone chip and banner, setup checklist. */
+html[data-theme]:not([data-theme="modern"]) :is(.parent-sec-status, .ata-status-banner):is(.needs-setup, .needs-download, .waiting) {
+  color: var(--panel-warn, #c4a035);
+}
+html[data-theme]:not([data-theme="modern"]) :is(.parent-sec-status, .ata-status-banner).offline {
+  color: var(--panel-danger, #e07070);
+}
+html[data-theme]:not([data-theme="modern"]) :is(.parent-sec-status, .ata-status-banner).online {
+  color: var(--panel-ok, #5dce8e);
+}
+html[data-theme]:not([data-theme="modern"]) .setup-board-list li.done .setup-step-status {
+  color: var(--panel-ok, var(--ok));
+}
+html[data-theme]:not([data-theme="modern"]) .setup-board-list li.now .setup-step-status {
+  color: var(--panel-accent, var(--accent));
+}
+html[data-theme]:not([data-theme="modern"]) .setup-board-ready {
+  color: var(--ready-ink, var(--pill-ok, var(--ok)));
+}
+html[data-theme]:not([data-theme="modern"]) .tutorial-kicker {
+  color: var(--page-accent, var(--cap-accent, var(--accent)));
+}
+/* Square icon buttons (Back ←) sit on the panel color: use the panel's ink. */
+html[data-theme]:not([data-theme="modern"]) .icon-btn:not(.parent-entry) {
+  color: var(--icon-btn-ink, var(--ink));
+}
+/* "Away" contacts keep a dimmed face and ring; their names stay full strength. */
+html[data-theme]:not([data-theme="modern"]) .speed-slot:has(.speed-face.presence-away) .speed-cap,
+html[data-theme]:not([data-theme="modern"]) .speed-slot:has(.speed-face.presence-away) > .speed-name {
+  opacity: 1;
+}
+/* Initials tiles of "away" contacts: desaturate instead of fading the letters. */
+html[data-theme]:not([data-theme="modern"]) .speed-face.presence-away .speed-initials-key {
+  opacity: 1;
+  filter: saturate(0.55);
+}
+/* Ghost + danger (e.g. Delete a kid): danger text on the theme's ghost button. */
+html[data-theme]:not([data-theme="modern"]) button.ghost.danger {
+  color: var(--ghost-danger, var(--danger));
+  background: var(--ghost-danger-bg, transparent);
+  border-color: currentColor;
+}
+/* Initials avatars outside the speed dial. These themes paint initials on a
+   transparent disc because the dial tile supplies the color; lists have no tile. */
+html:is(
+    [data-theme="flat2013"],
+    [data-theme="highContrast"],
+    [data-theme="highContrastDark"],
+    [data-theme="backrooms"],
+    [data-theme="cartoon2000s"],
+    [data-theme="coaster"],
+    [data-theme="baja"]
+  )
+  :not(.speed-face)
+  > .avatar:not(.has-photo):not(.speed) {
+  background: var(--avatar-fill) !important;
+  color: var(--avatar-ink, #fff) !important;
+  text-shadow: none !important;
+}
+
+/* Every theme, Modern too: Home's status chip ("Quiet Time on — VIP still ring")
+   was cut off mid-word. Its ellipsis can't apply to a flex container's bare text,
+   so let it wrap to two lines like the Talk today pill beside it. */
+html.phone-home .phone-fit .home-chrome-row .status-chip {
+  white-space: normal;
+  line-height: 1.15;
+  text-align: left;
+  padding-block: 4px;
+}
+
+/* Modern: Decline / Hang up / Delete were white on a light red (3.8:1). */
+html:not([data-theme]) :is(button.danger, .btn-danger, button.call-hangup),
+html[data-theme="modern"] :is(button.danger, .btn-danger, button.call-hangup) {
+  background: #b85454;
+}
+
+/* Modern on Chrome / Android WebView: the default placeholder gray is 3.6:1 on its fields. */
+html:not([data-theme]) :is(input, textarea)[placeholder]::placeholder,
+html[data-theme="modern"] :is(input, textarea)[placeholder]::placeholder {
+  color: #9db3a7;
+  opacity: 1;
+}
+
+/* ── 90s Tech ── */
+html[data-theme="retro90s"] {
+  --field-bg: #fff;
+  --field-ink: #1a1430;
+  --field-line: #9a88b8;
+  --panel-warn: #6a4f00;
+  --panel-danger: #a02020;
+  --panel-ok: #1e6e30;
+  --panel-accent: #7000c8;
+  --page-accent: #cd8bff;
+  --icon-btn-ink: #1a1430;
+  --chip-warn: #dcbd5e;
+  --chip-danger: #ffc2c2;
+  --pill-ok: #4fcb6c;
+  --pill-danger: #ffc2c2;
+  --action-muted: #4a3a68;
+  --action-danger: #b02525;
+  --action-danger-muted: #4a3a68;
+  --cap-accent: #cd8bff;
+  --kicker: #7d14d6;
+  --badge-accent: #7000c8;
+  --placeholder: #5a4a78;
+  --ghost-danger: #b02525;
+}
+html[data-theme="retro90s"] .dock-indicator {
+  background: #4a2a78;
+  border-color: rgba(255, 210, 74, 0.5);
+}
+html[data-theme="retro90s"] .speed-slot.empty .speed-placeholder.speed-key-glyph,
+html[data-theme="retro90s"] .speed-slot.empty[data-add] .speed-placeholder.speed-key-glyph {
+  color: #4a2a78;
+}
+html[data-theme="retro90s"] :is(button.primary, .btn-primary, a.primary) {
+  background: linear-gradient(180deg, #9a2ee6 0%, #8420d0 100%);
+  color: #fff;
+}
+
+/* ── Aero ── sky is light behind Home's header; panels are white glass. */
+html[data-theme="aero2000s"] {
+  --field-bg: #f4fbff;
+  --field-ink: #14324a;
+  --field-line: rgba(30, 90, 130, 0.3);
+  --panel-warn: #5a4300;
+  --panel-danger: #a02020;
+  --panel-ok: #1e6a22;
+  --panel-accent: #2a7212;
+  --page-accent: #f4fbff;
+  --icon-btn-ink: #14324a;
+  --muted: #e8f4fa;
+  --muted-panel: #2e4758;
+  --chip-warn: #4a3708;
+  --chip-danger: #7a1818;
+  --pill-ok: #2a7212;
+  --pill-danger: #a02020;
+  --action-muted: #2e4758;
+  --action-danger: #fff4f4;
+  --action-danger-muted: #f4fbff;
+  --cap-accent: #1f5c0c;
+  --kicker: #276911;
+  --badge-accent: #2a7212;
+  --placeholder: #4a6476;
+  --ghost-danger: #a02020;
+  --ready-ink: #f0fff0;
+}
+html.phone-home[data-theme="aero2000s"] :is(.home-brand .who, .status-chip, .usage-meta span, .usage-meta strong) {
+  color: #14324a;
+}
+html[data-theme="aero2000s"] .usage-bar,
+html[data-theme="aero2000s"] .status-chip {
+  background: rgba(244, 251, 255, 0.72);
+  border-color: rgba(20, 50, 74, 0.18);
+}
+html[data-theme="aero2000s"] .gp-call-coach {
+  color: #14324a;
+  background: rgba(244, 251, 255, 0.82);
+}
+html[data-theme="aero2000s"] .speed-grid .speed-slot .speed-cap :is(.speed-name, .speed-num, .speed-tap-hint) {
+  color: #0c2a40;
+  text-shadow: 0 0 2px #fff, 0 0 7px rgba(255, 255, 255, 0.9);
+}
+html[data-theme="aero2000s"] .speed-slot.pad-familyroom .speed-name.familyroom-wordmark,
+html[data-theme="aero2000s"] .speed-slot.pad-familyroom .speed-name.familyroom-wordmark span {
+  text-shadow: 0 0 2px #fff, 0 0 7px rgba(255, 255, 255, 0.9);
+}
+html[data-theme="aero2000s"] .speed-slot.pad-familyroom .speed-name.familyroom-wordmark {
+  color: #0c2a40;
+}
+html[data-theme="aero2000s"] .speed-slot.empty .speed-placeholder.speed-key-glyph {
+  color: #0c2a40;
+}
+html[data-theme="aero2000s"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #0a1e2e;
+}
+html[data-theme="aero2000s"] .parent-pill {
+  background: rgba(244, 251, 255, 0.92);
+  color: #14324a;
+}
+html[data-theme="aero2000s"] .pin-modal-card :is(h2, p, label) {
+  color: #14324a;
+}
+html[data-theme="aero2000s"] .dock,
+html[data-theme="aero2000s"].ph-standalone .dock {
+  background: #24639a;
+}
+html[data-theme="aero2000s"] .dock-indicator {
+  background: #154a78;
+  border-color: rgba(255, 255, 255, 0.45);
+}
+html[data-theme="aero2000s"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #b83c3c;
+}
+html[data-theme="aero2000s"] .sheet :is(.gp-kid-check, .parent-sec-hint, p.tiny, .check-row) {
+  color: #24394a;
+}
+html[data-theme="aero2000s"] .avatar:not(.has-photo):not(.speed) {
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.85);
+}
+
+/* ── Tunes ── brushed metal: dark ink, deeper blue for text. */
+html[data-theme="tunes2000s"] {
+  --field-bg: #fff;
+  --field-ink: #1a1e24;
+  --field-line: #8a8a92;
+  --panel-warn: #634c0b;
+  --panel-danger: #a51e1e;
+  --panel-ok: #145a2a;
+  --panel-accent: #1d4a92;
+  --page-accent: #1d2127;
+  --icon-btn-ink: #1a1e24;
+  --chip-warn: #634c0b;
+  --chip-danger: #a51e1e;
+  --pill-ok: #145a2a;
+  --pill-danger: #a51e1e;
+  --action-muted: #f4f6f8;
+  --action-danger: #fff;
+  --action-danger-muted: #f4f6f8;
+  --cap-accent: #20509f;
+  --kicker: #20509f;
+  --badge-accent: #173d7a;
+  --placeholder: #5a606a;
+  --ghost-danger: #a51e1e;
+  --ready-ink: #0a2a14;
+}
+html[data-theme="tunes2000s"] :is(.topbar .who, .home-brand .who, .parent-group-label) {
+  color: #1d2127;
+}
+html[data-theme="tunes2000s"] .parent-pill {
+  background: #f4f6f8;
+}
+html[data-theme="tunes2000s"] .parent-action:not(.is-active) span {
+  color: #3a4250;
+}
+/* Initials tiles carry an inline light-gray gradient from avatarStyle(); white
+   letters need a darker tile, so this one has to be !important. */
+html[data-theme="tunes2000s"] .speed-initials-key {
+  background: linear-gradient(180deg, #6f7680 0%, #5a616a 100%) !important;
+}
+html[data-theme="tunes2000s"] :is(.lede, .lede.tight):not(.sheet *) {
+  color: #1d2127;
+}
+html[data-theme="tunes2000s"] {
+  /* Selected rows and the active Parent card paint white text on this (!important upstream). */
+  --tunes-aqua: #2a5fb8;
+}
+html[data-theme="tunes2000s"] :is(button.primary, .btn-primary, a.primary) {
+  background: linear-gradient(180deg, #2f6acb 0%, #2a5fb8 100%);
+}
+
+/* ── PocketGame ── 4-shade LCD: darkest ink only, no mid-green text surfaces. */
+html[data-theme="gba2000s"] {
+  --field-bg: #c4f0c4;
+  --field-ink: #082808;
+  --field-line: #082808;
+  --panel-warn: #3a2600;
+  --panel-danger: #5e0c0c;
+  --panel-ok: #082808;
+  --panel-accent: #082808;
+  --page-accent: #082808;
+  --icon-btn-ink: #082808;
+  --ink: #082808;
+  --muted: #183c18;
+  --chip-warn: #3a2600;
+  --chip-danger: #5e0c0c;
+  --pill-ok: #082808;
+  --pill-danger: #5e0c0c;
+  --action-muted: #183c18;
+  --action-danger: #5e0c0c;
+  --cap-accent: #082808;
+  --kicker: #082808;
+  --badge-accent: #082808;
+  --placeholder: #183c18;
+  --ghost-danger: #5e0c0c;
+  --gba-ink: #082808;
+  --gba-light: #b8d45a;
+  --gba-mid: #a3c22e;
+  --panel: #b8d45a;
+  --panel-solid: #b8d45a;
+  --sheet-bg: #b8d45a;
+}
+html[data-theme="gba2000s"] :is(.usage-bar, .parent-summary-chip, .parent-pill, .status-chip, .kid-phone-status) {
+  background: #a9c62a;
+}
+html[data-theme="gba2000s"] .speed-grid .speed-slot :is(.speed-name, .speed-num, .familyroom-wordmark, .speed-tap-hint) {
+  color: #082808;
+}
+html[data-theme="gba2000s"] .speed-slot.empty .speed-placeholder.speed-key-glyph,
+html[data-theme="gba2000s"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #e8f8c8;
+  text-shadow: 1px 1px 0 #082808, -1px 1px 0 #082808, 1px -1px 0 #082808, -1px -1px 0 #082808;
+}
+html[data-theme="gba2000s"] .manage-row {
+  background: #a3c22e;
+}
+html[data-theme="gba2000s"] .sheet label {
+  color: #082808;
+}
+
+/* ── Cartoon Pop ── */
+html[data-theme="cartoon2000s"] {
+  --field-bg: #fff;
+  --field-ink: #1a1a2e;
+  --field-line: #1a1a2e;
+  --panel-warn: #6a4600;
+  --panel-danger: #a3133a;
+  --panel-ok: #0d5221;
+  --panel-accent: #165eb6;
+  --page-accent: #1a1a2e;
+  --icon-btn-ink: #1a1a2e;
+  --chip-warn: #482f00;
+  --chip-danger: #fff;
+  --pill-ok: #0d5221;
+  --pill-danger: #830f2e;
+  --action-muted: #29293b;
+  --action-danger: #830f2e;
+  --cap-accent: #1456a6;
+  --kicker: #1456a6;
+  --badge-accent: #165eb6;
+  --placeholder: #55556e;
+  --ghost-danger: #a3133a;
+  --avatar-fill: #1456a6;
+  --muted-panel: #2d2d41;
+}
+html[data-theme="cartoon2000s"] .status-chip.danger {
+  text-shadow: 1px 1px 0 #7a0a2a, -1px 1px 0 #7a0a2a, 1px -1px 0 #7a0a2a, -1px -1px 0 #7a0a2a;
+}
+html[data-theme="cartoon2000s"] .status-chip:not(.danger) {
+  color: #1a1a2e;
+}
+html[data-theme="cartoon2000s"] .usage-meta span {
+  color: #29293b;
+}
+html[data-theme="cartoon2000s"] :is(button.primary, .btn-primary, a.primary, button.invite-btn) {
+  background: #026cdb;
+  color: #fff;
+}
+html[data-theme="cartoon2000s"] {
+  --muted: #2d2d41;
+}
+html[data-theme="cartoon2000s"] .speed-grid .speed-slot .speed-face .speed-initials {
+  text-shadow: 1px 1px 0 #1a1a2e, -1px 1px 0 #1a1a2e, 1px -1px 0 #1a1a2e, -1px -1px 0 #1a1a2e;
+}
+
+/* ── Millennial ── */
+html[data-theme="millennialGray"] {
+  --field-bg: #fff;
+  --field-ink: #2c2a28;
+  --field-line: rgba(44, 42, 40, 0.28);
+  --panel-warn: #6a5210;
+  --panel-danger: #952929;
+  --panel-ok: #3a5a38;
+  --panel-accent: #2c2a28;
+  --page-accent: #2c2a28;
+  --icon-btn-ink: #2c2a28;
+  --muted: #494642;
+  --muted-panel: #494642;
+  --chip-warn: #6a5210;
+  --chip-danger: #952929;
+  --pill-ok: #3a5a38;
+  --pill-danger: #952929;
+  --action-muted: #494642;
+  --action-danger: #952929;
+  --cap-accent: #2c2a28;
+  --kicker: #2c2a28;
+  --badge-accent: #2c2a28;
+  --placeholder: #5e5a55;
+  --ghost-danger: #952929;
+}
+html[data-theme="millennialGray"] .auth-sheet :is(button.ghost, .btn-ghost, summary) {
+  color: #2c2a28;
+}
+
+/* ── Xenon ── */
+html[data-theme="xenon2000s"] {
+  --field-bg: #fff;
+  --field-ink: #1a0a30;
+  --field-line: #a060ff;
+  --panel-warn: #6a4a00;
+  --panel-danger: #bc1d43;
+  --panel-ok: #0e6a3a;
+  --panel-accent: #a21482;
+  --page-accent: #ff7ae2;
+  --icon-btn-ink: #1a0a30;
+  --chip-warn: #ffd76a;
+  --chip-danger: #ffb4d4;
+  --pill-ok: #7dffb0;
+  --pill-danger: #ffb4d4;
+  --action-muted: #4a3070;
+  --action-danger: #ff8ab0;
+  --action-danger-muted: #e0d0f0;
+  --cap-accent: #ff7ae2;
+  --kicker: #aa1589;
+  --badge-accent: #a21482;
+  --placeholder: #5a4080;
+  --ghost-danger: #bc1d43;
+}
+html[data-theme="xenon2000s"] .pin-modal-card :is(h2, p, label) {
+  color: #1a0a30;
+}
+html[data-theme="xenon2000s"] .call-secondary button.ghost {
+  color: #1a0a30;
+}
+html[data-theme="xenon2000s"] .dock-indicator {
+  background: #2a1458;
+  border-color: rgba(42, 240, 255, 0.55);
+}
+html[data-theme="xenon2000s"] :is(button.primary, .btn-primary, a.primary) {
+  color: #1a0a30;
+}
+html[data-theme="xenon2000s"] .ringer-opt:not(.on) {
+  color: #f8f0ff;
+}
+html[data-theme="xenon2000s"] .parent-danger-zone .parent-subhead {
+  color: #bc1d43;
+}
+html[data-theme="xenon2000s"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #d71e4e;
+}
+html[data-theme="xenon2000s"] .manage-row strong,
+html[data-theme="xenon2000s"] .ringer-grid .ringer-opt,
+html[data-theme="xenon2000s"] .ringer-opt.gp-role-chip {
+  color: #f8f0ff;
+}
+html[data-theme="xenon2000s"] .manage-row small {
+  color: #c8b0e8;
+}
+html[data-theme="xenon2000s"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #1a0a30;
+}
+html[data-theme="xenon2000s"] .speed-slot.empty .speed-placeholder.speed-key-glyph {
+  color: #f8f0ff;
+  text-shadow: 1px 1px 0 #1a0a30, -1px 1px 0 #1a0a30, 1px -1px 0 #1a0a30, -1px -1px 0 #1a0a30;
+}
+
+/* ── Wood Panel ── */
+html[data-theme="wood70s"] {
+  --field-bg: #1a0e08;
+  --field-ink: #f7ecd8;
+  --field-line: #1a0e08;
+  --panel-warn: #ffe2a0;
+  --panel-danger: #ffc4b4;
+  --panel-ok: #9ee0a0;
+  --panel-accent: #f2c85a;
+  --page-accent: #f2c85a;
+  --chip-warn: #f0c45a;
+  --chip-danger: #ffc4b4;
+  --pill-ok: #9ee0a0;
+  --pill-danger: #ffc4b4;
+  --cap-accent: #f2c85a;
+  --kicker: #f2c85a;
+  --badge-accent: #fff0c8;
+  --placeholder: #d9c0a0;
+  --ghost-danger: #ffb4a0;
+}
+html[data-theme="wood70s"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #140c04;
+}
+html[data-theme="wood70s"] button.invite-btn {
+  background: #4e6a1a;
+}
+html[data-theme="wood70s"] button.invite-btn span {
+  color: #fff;
+}
+
+/* ── 32-Bit ── */
+html[data-theme="bit1632"] {
+  --field-bg: #1a1030;
+  --field-ink: #faf8ff;
+  --field-line: #000;
+  --panel-warn: #f5c542;
+  --panel-danger: #ffb4b4;
+  --panel-ok: #7de0a0;
+  --panel-accent: #f5c542;
+  --page-accent: #f5c542;
+  --chip-warn: #f5c542;
+  --cap-accent: #f5c542;
+  --kicker: #f5c542;
+  --badge-accent: #f5c542;
+  --placeholder: #d0c6ea;
+  --ghost-danger: #ff8fb0;
+}
+html[data-theme="bit1632"] .speed-grid .speed-slot .speed-face .speed-initials {
+  text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
+}
+/* TreeHouse / FamilyRoom labels used the wide Press Start 2P face and ran into each
+   other ("TreeHouseFamilyRoo"); the other dial names use Pixelify Sans. */
+html[data-theme="bit1632"] .speed-grid .speed-slot.pad-familyroom .speed-name.familyroom-wordmark {
+  font-family: var(--font);
+  letter-spacing: 0;
+}
+
+/* ── Windbreaker ── cream yoke on Home needs dark ink; teal below stays light. */
+html[data-theme="windbreaker80s"] {
+  --field-bg: #fff;
+  --field-ink: #1a1430;
+  --field-line: rgba(10, 92, 79, 0.45);
+  --panel-warn: #5a4000;
+  --panel-danger: #9a1a2a;
+  --panel-ok: #0e5a44;
+  --panel-accent: #4a1a6b;
+  --page-accent: #f5f0e6;
+  --icon-btn-ink: #1a1430;
+  --chip-warn: #523900;
+  --chip-danger: #63131e;
+  --pill-ok: #9fe8c0;
+  --pill-danger: #ffc2c2;
+  --action-muted: #4a3a58;
+  --action-danger: #ffc2c2;
+  --action-danger-muted: #e8e0d4;
+  --cap-accent: #ecdeff;
+  --kicker: #4a1a6b;
+  --badge-accent: #4a1a6b;
+  --placeholder: #4a3a58;
+  --ghost-danger: #9a1a2a;
+}
+html.phone-home[data-theme="windbreaker80s"] :is(.home-brand .who, .status-chip, .home-title, .gp-call-coach, .home-wordmark) {
+  color: #1a1430;
+  text-shadow: none;
+}
+html[data-theme="windbreaker80s"] .usage-bar {
+  background: #0e493b;
+}
+html[data-theme="windbreaker80s"] .usage-meta :is(span, strong) {
+  color: #f5f0e6;
+}
+html[data-theme="windbreaker80s"] .parent-pill {
+  color: #f5f0e6;
+}
+html[data-theme="windbreaker80s"] .pin-modal-card :is(h2, p, label) {
+  color: #1a1430;
+}
+html[data-theme="windbreaker80s"] .dock-indicator {
+  background: #4a1a6b;
+  border-color: rgba(245, 240, 230, 0.5);
+}
+html[data-theme="windbreaker80s"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #fff;
+}
+html[data-theme="windbreaker80s"] .speed-face .speed-initials {
+  text-shadow: 0 0 2px rgba(4, 30, 26, 0.9), 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+html[data-theme="windbreaker80s"] .speed-grid .speed-slot .speed-cap :is(.speed-name, .speed-num),
+html[data-theme="windbreaker80s"] .speed-slot.pad-familyroom .speed-name.familyroom-wordmark span {
+  text-shadow: 0 0 2px rgba(4, 30, 26, 0.9), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* ── 80s Dad ── denim page needs light text; cream panels keep dark ink. */
+html[data-theme="dad80s"] {
+  --field-bg: #fff;
+  --field-ink: #1a2438;
+  --field-line: rgba(58, 90, 140, 0.45);
+  --panel-warn: #6a4a00;
+  --panel-danger: #8a2a3a;
+  --panel-ok: #1e5a30;
+  --panel-accent: #6b2a3a;
+  --page-accent: #f0ebe3;
+  --icon-btn-ink: #1a2438;
+  --chip-warn: #ffd98a;
+  --chip-danger: #ffd0d0;
+  --pill-ok: #c8f0d0;
+  --pill-danger: #ffd0d0;
+  --action-muted: #f0ebe3;
+  --action-danger: #ffd0d0;
+  --cap-accent: #f0b8c4;
+  --badge-accent: #6b2a3a;
+  --placeholder: #4a5a70;
+  --ghost-danger: #8a2a3a;
+}
+html[data-theme="dad80s"] :is(.topbar .who, .home-brand .who, .parent-group-label, .mark:not(.wordmark), h1.gp-settings-title),
+html[data-theme="dad80s"] :is(.lede, .lede.tight, h1):not(.sheet *) {
+  color: #e8eef6;
+}
+html[data-theme="dad80s"] :is(.parent-pill, .gp-call-coach, .gp-call-coach-title) {
+  color: #f0ebe3;
+}
+html[data-theme="dad80s"] .parent-now-actions .parent-action:not(.is-active) span {
+  color: #3a4a60;
+}
+html[data-theme="dad80s"] .sched-person .usage-meta :is(span, strong) {
+  color: #1a2438;
+}
+html[data-theme="dad80s"] .manage-row strong {
+  color: #f0ebe3;
+}
+html[data-theme="dad80s"] .manage-row small {
+  color: #d2dce9;
+}
+html[data-theme="dad80s"] .sched-person .usage-bar {
+  background: rgba(26, 36, 56, 0.08);
+}
+html[data-theme="dad80s"] .parent-summary-chip span {
+  color: #2c3a50;
+}
+
+/* ── TomSpace ── */
+html[data-theme="tomspace"] {
+  --field-bg: #fff;
+  --field-ink: #1a0814;
+  --field-line: #c0a0d0;
+  --panel-warn: #6a4a00;
+  --panel-danger: #c0102a;
+  --panel-ok: #0a6a2a;
+  --panel-accent: #a8007a;
+  --page-accent: #9eb0ff;
+  --icon-btn-ink: #1a0814;
+  --chip-warn: #ffd76a;
+  --pill-ok: #9fffb0;
+  --pill-danger: #ffc2e0;
+  --action-muted: #5a3060;
+  --action-danger: #c0102a;
+  --action-danger-muted: #5a3060;
+  --cap-accent: #9eb0ff;
+  --kicker: #d4008d;
+  --badge-accent: #8a005c;
+  --placeholder: #5a3060;
+  --ghost-danger: #c0102a;
+}
+html[data-theme="tomspace"] .parent-pill {
+  color: #f8ecff;
+}
+html[data-theme="tomspace"] .dock-indicator {
+  background: #3a0a4a;
+  border-color: rgba(255, 102, 204, 0.6);
+}
+html[data-theme="tomspace"] :is(h2, h3.parent-subhead) {
+  color: #d4008d;
+}
+html[data-theme="tomspace"] .speed-slot.empty .speed-placeholder.speed-key-glyph {
+  color: #fff;
+  text-shadow: 1px 1px 0 #1a0814, -1px 1px 0 #1a0814, 1px -1px 0 #1a0814, -1px -1px 0 #1a0814;
+}
+html[data-theme="tomspace"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #dd0a42;
+}
+html[data-theme="tomspace"] .avatar:not(.has-photo):not(.speed) {
+  color: #fff;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+}
+html[data-theme="tomspace"] :is(.sheet, .control-card) h3.parent-subhead {
+  color: #ab0072;
+}
+html[data-theme="tomspace"] .speed-grid .speed-slot .speed-face .speed-initials {
+  text-shadow: 1px 1px 0 #1a0814, -1px 1px 0 #1a0814, 1px -1px 0 #1a0814, -1px -1px 0 #1a0814;
+}
+html[data-theme="tomspace"] :is(button.primary, .btn-primary, a.primary) {
+  background: linear-gradient(180deg, #d4008d 0%, #b8007a 100%);
+}
+
+/* ── Emo ── hot pink takes black ink (its own --accent-ink). */
+html[data-theme="emo2000s"] {
+  --field-bg: #050505;
+  --field-ink: #f5f0f2;
+  --field-line: #3a3a40;
+  --panel-warn: #ffd76a;
+  --panel-danger: #ff8aa8;
+  --panel-ok: #7dffb0;
+  --panel-accent: #ff5ca3;
+  --page-accent: #ff5ca3;
+  --cap-accent: #ff5ca3;
+  --kicker: #ff5ca3;
+  --badge-accent: #ff7ab4;
+  --placeholder: #c0b0b8;
+}
+html[data-theme="emo2000s"] :is(button.primary, .btn-primary, a.primary) {
+  color: #0a0a0a;
+}
+html[data-theme="emo2000s"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #c81e3c;
+}
+
+/* ── Baja ── bright teal behind Home's header needs dark ink. */
+html[data-theme="baja"] {
+  --field-bg: #f7fffd;
+  --field-ink: #021a1c;
+  --field-line: rgba(0, 178, 169, 0.5);
+  --panel-warn: #5a3e00;
+  --panel-danger: #b0001a;
+  --panel-ok: #006b3a;
+  --panel-accent: #006b66;
+  --page-accent: #d9ff8a;
+  --icon-btn-ink: #021a1c;
+  --chip-warn: #3b2600;
+  --chip-danger: #7a0a20;
+  --pill-ok: #c8ffe8;
+  --pill-danger: #ffd0d6;
+  --action-muted: #1f5552;
+  --action-danger: #ffd0d6;
+  --cap-accent: #ebffc0;
+  --kicker: #00746f;
+  --badge-accent: #006b66;
+  --placeholder: #1f5552;
+  --ghost-danger: #b0001a;
+  --avatar-fill: #00726e;
+  --action-danger-muted: #f2fffa;
+  --muted: #c8f3ed;
+  --gp-tap-hint: #f2fffa;
+}
+html.phone-home[data-theme="baja"] :is(.home-brand .who, .status-chip, .home-title, .gp-call-coach, .gp-call-coach-title) {
+  color: #021a1c;
+  text-shadow: none;
+}
+html[data-theme="baja"] .usage-bar {
+  background: #00625e;
+}
+html[data-theme="baja"] .usage-meta :is(span, strong) {
+  color: #f2fffa;
+}
+html[data-theme="baja"] .home-line-pill .home-line-pill-name,
+html[data-theme="baja"] .home-line-pill .home-line-picker-chevron {
+  color: #021a1c;
+}
+html[data-theme="baja"] .parent-pill {
+  color: #f2fffa;
+}
+html[data-theme="baja"] .dock-btn.on {
+  color: #021a1c;
+}
+html[data-theme="baja"] .dock-indicator {
+  background: #c8f5ef;
+}
+html[data-theme="baja"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #c8102e;
+}
+html[data-theme="baja"] .speed-slot.empty .speed-placeholder.speed-key-glyph {
+  color: #012b29;
+}
+html[data-theme="baja"] .grandparent-chrome .speed-slot .speed-tap-hint {
+  text-shadow: 1px 1px 0 #012b29, -1px 1px 0 #012b29, 1px -1px 0 #012b29, -1px -1px 0 #012b29;
+}
+
+/* ── Flat ── iOS-7 blue and gray, darkened to pass on white and #efeff4. */
+html[data-theme="flat2013"] {
+  --field-bg: #efeff4;
+  --field-ink: #000;
+  --field-line: transparent;
+  --panel-warn: #6a4f00;
+  --panel-danger: #c0271c;
+  --panel-ok: #1a6a36;
+  --panel-accent: #0062cc;
+  --page-accent: #0062cc;
+  --accent: #0062cc;
+  --dock-on: #0062cc;
+  --chip-warn: #6a4f00;
+  --chip-danger: #c0271c;
+  --pill-ok: #1a6a36;
+  --pill-danger: #a8221a;
+  --action-muted: #636366;
+  --action-danger: #c0271c;
+  --cap-accent: #0062cc;
+  --kicker: #0062cc;
+  --badge-accent: #004fa8;
+  --placeholder: #5c5c60;
+  --ghost-danger: #c0271c;
+  --avatar-fill: #636366;
+  --flat-blue: #0062cc;
+  --flat-gray: #636366;
+  --flat-purple: #4b49c8;
+}
+html[data-theme="flat2013"] :is(.auth-promise, .auth-sub, .tiny, label, .check-row, [id="am-status"], .am-sub) {
+  color: #636366;
+}
+html[data-theme="flat2013"] .usage-meta span {
+  color: #48484a;
+}
+html[data-theme="flat2013"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #d32f24;
+  color: #fff;
+}
+html[data-theme="flat2013"] button.ghost.danger {
+  background: transparent;
+  color: #c0271c;
+}
+html[data-theme="flat2013"] #app-page > .lede {
+  text-shadow: none;
+}
+html[data-theme="flat2013"]
+  :is(.sheet .tiny, .sheet .lede, .sheet label, .sheet p, .parent-sec-hint, .parent-footnote, .theme-opt span:not(.theme-swatch)) {
+  color: #636366;
+}
+html[data-theme="flat2013"] :is(.parent-summary-chip, .parent-summary-chip span, .ata-photos-product-label) {
+  color: #3a3a3c;
+}
+html[data-theme="flat2013"] .sheet :is(.tiny, p.tiny) {
+  color: #48484a;
+}
+
+/* ── Craig ── */
+html[data-theme="craigslist"] {
+  --field-bg: #fff;
+  --field-ink: #000;
+  --field-line: #666;
+  --panel-warn: #6a4f00;
+  --panel-danger: #a00000;
+  --panel-ok: #006400;
+  --panel-accent: #800080;
+  --page-accent: #800080;
+  --chip-warn: #6a4f00;
+  --chip-danger: #a00000;
+  --pill-ok: #006400;
+  --pill-danger: #a00000;
+  --action-danger: #a00000;
+  --placeholder: #444;
+  --ghost-danger: #a00000;
+}
+html[data-theme="craigslist"] .speed-initials {
+  color: #000;
+}
+
+/* ── Backrooms ── mid-tan page: solid chips, light text on the dark tan. */
+html[data-theme="backrooms"] {
+  --field-bg: #f5eed0;
+  --field-ink: #2a2210;
+  --field-line: #5a4e28;
+  --panel-warn: #4a3600;
+  --panel-danger: #8a1a10;
+  --panel-ok: #2e5a14;
+  --panel-accent: #5a4a10;
+  --page-accent: #f5eed0;
+  --icon-btn-ink: #2a2210;
+  --muted: #efe2b0;
+  --chip-warn: #3a2a00;
+  --chip-danger: #6a1010;
+  --pill-ok: #e8f0c0;
+  --pill-danger: #ffe0d6;
+  --action-muted: #4a3e18;
+  --action-danger: #ffe4da;
+  --action-danger-muted: #f5eed0;
+  --cap-accent: #f0dc8a;
+  --kicker: #5a4a10;
+  --badge-accent: #5a4a10;
+  --placeholder: #5a4e28;
+  --ghost-danger: #8a1a10;
+  --avatar-fill: #6b5a2e;
+  --avatar-ink: #fff;
+  --muted-panel: #3f3416;
+}
+html[data-theme="backrooms"] :is(.status-chip, .kid-phone-status) {
+  background: #efe6c0;
+}
+html[data-theme="backrooms"] .status-chip:not(.danger) {
+  color: #2a2210;
+}
+html[data-theme="backrooms"] :is(.topbar .who, .home-brand .who) {
+  color: #f5eed0;
+  text-shadow: 0 1px 2px rgba(30, 24, 8, 0.85);
+}
+html[data-theme="backrooms"] .parent-pill {
+  color: #f5eed0;
+}
+html[data-theme="backrooms"] .dock-indicator {
+  background: #5e4f22;
+}
+html[data-theme="backrooms"] .parent-sec-hint {
+  color: #3a3014;
+}
+html[data-theme="backrooms"] .manage-row strong {
+  color: #f5eed0;
+}
+html[data-theme="backrooms"] .manage-row small {
+  color: #f0e6bc;
+}
+html[data-theme="backrooms"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #1a1408;
+}
+html[data-theme="backrooms"] button.invite-btn {
+  background: #6b5a2e;
+}
+html[data-theme="backrooms"] .sched-person .usage-bar {
+  background: #5e4f22;
+}
+html[data-theme="backrooms"] .parent-summary-chip span {
+  color: #3a3014;
+}
+html[data-theme="backrooms"] .speed-grid > .speed-slot:nth-child(6) {
+  --pad-br: #4f5c33;
+}
+/* The carpet-slot rule above this layer sets its shadow !important. */
+html[data-theme="backrooms"] .speed-grid > .speed-slot:nth-child(even) .speed-initials {
+  text-shadow: 0 0 2px rgba(26, 20, 8, 0.9) !important;
+}
+html.phone-home[data-theme="backrooms"] .home-brand .who {
+  color: #2a2210;
+  text-shadow: none;
+}
+
+/* ── Coaster ── grass green page: black text; deeper green buttons. */
+html[data-theme="coaster"] {
+  --field-bg: #fff;
+  --field-ink: #000;
+  --field-line: #808080;
+  --panel-warn: #4a3000;
+  --panel-danger: #800000;
+  --panel-ok: #004d00;
+  --panel-accent: #000080;
+  --page-accent: #000;
+  --muted: #000;
+  --chip-warn: #301f00;
+  --chip-danger: #6a0000;
+  --pill-ok: #e0ffe0;
+  --pill-danger: #ffe0e0;
+  --action-danger: #ffe0e0;
+  --action-danger-muted: #fff;
+  --cap-accent: #000080;
+  --kicker: #000080;
+  --badge-accent: #000080;
+  --placeholder: #303030;
+  --ghost-danger: #a00000;
+  --avatar-fill: #000080;
+  --ready-ink: #000;
+  --muted-panel: #303030;
+}
+html[data-theme="coaster"] :is(.parent-pill.is-on, .parent-pill.is-off, .parent-pill.is-quiet) {
+  background: #1e5a14;
+}
+html[data-theme="coaster"] .parent-action.danger-tone.is-active {
+  background: #1e5a14;
+}
+html[data-theme="coaster"] :is(button.primary, .btn-primary, a.primary, button.invite-btn) {
+  background: #2a7a2a;
+  color: #fff;
+}
+html[data-theme="coaster"] .speed-grid .speed-slot .speed-face .speed-initials {
+  text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
+}
+html[data-theme="coaster"] .manage-row small {
+  color: #000;
+}
+html[data-theme="coaster"] .sheet p.tiny {
+  color: #202020;
+}
+
+/* ── DOS ── */
+html[data-theme="dos80s"] {
+  --field-bg: #000;
+  --field-ink: #b8f0b8;
+  --field-line: #7dcc7d;
+  --panel-warn: #ffb000;
+  --panel-danger: #ff7070;
+  --panel-ok: #7dcc7d;
+  --panel-accent: #ffb000;
+  --page-accent: #ffb000;
+  --chip-warn: #ffb000;
+  --chip-danger: #ff7070;
+  --pill-ok: #7dcc7d;
+  --pill-danger: #ff7070;
+  --cap-accent: #ffb000;
+  --kicker: #ffb000;
+  --badge-accent: #ffb000;
+  --placeholder: #7dcc7d;
+}
+html[data-theme="dos80s"] :is(button.danger:not(.ghost), button.call-hangup) {
+  background: #b82e2e;
+}
+
+/* ── High Contrast ── black on white means black chips, not pastel. */
+html[data-theme="highContrast"] {
+  --field-bg: #fff;
+  --field-ink: #000;
+  --field-line: #000;
+  --panel-warn: #000;
+  --panel-danger: #a00000;
+  --panel-ok: #005a00;
+  --panel-accent: #000;
+  --page-accent: #000;
+  --chip-warn: #000;
+  --chip-danger: #a00000;
+  --pill-ok: #005a00;
+  --pill-danger: #a00000;
+  --cap-accent: #000;
+  --kicker: #000;
+  --badge-accent: #000;
+  --placeholder: #333;
+  --ghost-danger: #a00000;
+  --avatar-fill: #000;
+  --action-danger: #000;
+  --action-danger-muted: #000;
+}
+html[data-theme="highContrast"] .speed-grid .speed-slot .speed-face .speed-initials-key {
+  filter: none;
+  opacity: 1;
+}
+
+/* ── High Contrast Dark ── */
+html[data-theme="highContrastDark"] {
+  --field-bg: #000;
+  --field-ink: #fff;
+  --field-line: #fff;
+  --panel-warn: #ffcc00;
+  --panel-danger: #ff9a9a;
+  --panel-ok: #7dff9a;
+  --panel-accent: #ffcc00;
+  --page-accent: #ffcc00;
+  --chip-warn: #ffcc00;
+  --chip-danger: #ff9a9a;
+  --pill-ok: #7dff9a;
+  --pill-danger: #000;
+  --cap-accent: #ffcc00;
+  --kicker: #ffcc00;
+  --badge-accent: #ffcc00;
+  --placeholder: #ddd;
+  --ghost-danger: #ff9a9a;
+  --avatar-fill: #000;
+  --action-danger: #000;
+  --action-danger-muted: #000;
+}
+html[data-theme="highContrastDark"] .speed-grid .speed-slot .speed-face .speed-initials-key {
+  opacity: 1;
+}
+html[data-theme="highContrastDark"] .speed-grid .speed-slot .speed-face .speed-initials {
+  color: #fff;
+  text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
+}
+
 /* color-mix gradients. WebView 96 (ROG Phone 6) drops this whole block.
    Do not also put color-mix on the base rules — an invalid computed value
    clears the solid fill instead of falling back. */

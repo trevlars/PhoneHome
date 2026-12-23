@@ -246,12 +246,6 @@
         </p>
         <ul>
           <li>
-            <strong>Records of earlier purchases.</strong> Host licenses were sold until December
-            22, 2026. For those purchases we keep the billing email, Stripe customer and
-            subscription IDs, the Mothership’s instance ID, and the license and its expiry. Card
-            numbers went to Stripe and were never seen or stored by us. Nothing is sold now.
-          </li>
-          <li>
             <strong>Push relay.</strong> To make an iPhone ring, your Mothership sends our push gateway the phone’s Apple push token, a call ID, and the caller’s details encrypted with a key the phone makes for that one Mothership (never given to PhoneHome, the relay, or Apple), so the relay and Apple can’t read who is calling. Phones on older app versions get a generic name instead of the caller’s. We pass it to Apple and do not store it. Short operational logs record the Mothership instance
             ID, call ID, the last 8 characters of the push token, and whether delivery worked. The
             gateway never receives call audio, call setup (SDP), or encryption keys.
@@ -352,7 +346,7 @@
         </p>
         <ul>
           <li><strong>Nothing pooled:</strong> your contacts and call history never sit next to strangers’ in one big database.</li>
-          <li><strong>Little to steal from us:</strong> we hold push-relay instance IDs and records of earlier purchases, not your family’s calls.</li>
+          <li><strong>Little to steal from us:</strong> we hold push-relay instance IDs, not your family’s calls.</li>
         </ul>
         <p>
           No server is breach-proof. The operator should keep the Mothership updated, use a strong
@@ -391,7 +385,7 @@
             >
           </li>
           <li>
-            To access or delete a record of an earlier purchase, or your Mothership’s push-relay
+            To access or delete your Mothership’s push-relay
             record, email us at the address below
           </li>
         </ul>

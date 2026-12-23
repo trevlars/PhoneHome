@@ -3,6 +3,11 @@
 #
 # Local:        ./macos/Scripts/build-macos-app.sh [--dmg]
 # Release (CI): DEVELOPER_ID_APP="Developer ID Application: …" ./macos/Scripts/build-macos-app.sh --dmg
+# Release (Mac): SIGNING_KEYCHAIN=path/to/signing.keychain-db ./macos/Scripts/build-macos-app.sh --dmg,
+#   then ./macos/Scripts/notarize-dmg.sh macos/build/PhoneHome-Mothership-<version>-macos.dmg.
+#   The keychain is searched directly (codesign --keychain). Keep it out of the user's
+#   keychain search list: an extra keychain there broke chain building for every other
+#   identity's codesign on this Mac ("unable to build chain to self-signed root").
 #
 # Xcode builds the bundle UNSIGNED (so CI needs no Apple account / automatic signing), the
 # server tree + Node are embedded, then the finished bundle is signed with the best identity:
@@ -79,8 +84,14 @@ if [[ -d "$MACOS/Mothership/Resources/mothership" ]]; then
   cp -R "$MACOS/Mothership/Resources/node" "$APP_OUT/Contents/Resources/"
 fi
 
+KEYCHAIN_OPTS=()
+if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
+  [[ -f "$SIGNING_KEYCHAIN" ]] || { echo "SIGNING_KEYCHAIN not found: $SIGNING_KEYCHAIN" >&2; exit 1; }
+  KEYCHAIN_OPTS=(--keychain "$SIGNING_KEYCHAIN")
+fi
+
 find_identity() {
-  security find-identity -v -p codesigning 2>/dev/null \
+  security find-identity -v -p codesigning ${SIGNING_KEYCHAIN:+"$SIGNING_KEYCHAIN"} 2>/dev/null \
     | awk -F'"' -v pat="$1" '$0 ~ pat { print $2; exit }'
 }
 
@@ -99,7 +110,7 @@ fi
 
 # ${arr[@]+"${arr[@]}"} keeps `set -u` happy on the empty array under macOS bash 3.2.
 sign_path() {
-  codesign --force ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} --sign "$IDENTITY" "$@"
+  codesign --force ${KEYCHAIN_OPTS[@]+"${KEYCHAIN_OPTS[@]}"} ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} --sign "$IDENTITY" "$@"
 }
 
 echo "==> codesign with: $IDENTITY"
@@ -125,7 +136,7 @@ if [[ "$DMG" -eq 1 ]]; then
   hdiutil create -volname "$APP_NAME" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
   rm -rf "$DMG_STAGE"
   if [[ "$IDENTITY" != "-" ]]; then
-    codesign --force --timestamp --sign "$IDENTITY" "$DMG_PATH"
+    codesign --force ${KEYCHAIN_OPTS[@]+"${KEYCHAIN_OPTS[@]}"} --timestamp --sign "$IDENTITY" "$DMG_PATH"
   fi
   echo "==> $DMG_PATH"
 fi
