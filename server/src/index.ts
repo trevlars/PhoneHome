@@ -33,11 +33,28 @@ import {
   sameDevice,
 } from "./callDevices.js";
 import {
+  ataFreepbxSyncMode,
   freepbxSyncConfigured,
+  isPrivateIpv4,
   rebootAtaViaFreepbx,
   resolvePublicMediaIp,
+  sipPublicHostFromEnv,
   syncAtaSipSecretToFreepbx,
 } from "./freepbxSync.js";
+import {
+  asteriskCliFromEnv,
+  asteriskConfigDir,
+  asteriskOwner,
+  createEmbeddedAsterisk,
+  embeddedAsteriskEnabled,
+  embeddedLocalNets,
+  embeddedStaticSite,
+  loadEmbeddedSources,
+  resolveLanMediaIp,
+  type EmbeddedAsterisk,
+  type EmbeddedInput,
+  type ReconcileResult,
+} from "./embeddedAsterisk.js";
 import { createPublicIpWatch } from "./publicIpWatch.js";
 import { ataLanPushEnabled, ataSetupModeForDevice } from "./ataSetup.js";
 import {
@@ -306,6 +323,21 @@ async function ensureFreepbxHasAtaSecret(ata: {
   sip_server?: string | null;
   display_name?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (embeddedSip) {
+    // Embedded Asterisk: the line must be in the config the hub just wrote.
+    const r = await embeddedSip.reconcile("adapter config requested");
+    const problem = embeddedLineProblem(r, ata.sip_extension);
+    if (!problem) return { ok: true };
+    console.warn(
+      `[embedded-asterisk] line ${ata.sip_extension} not ready (download blocked): ${problem}`
+    );
+    return {
+      ok: false,
+      error:
+        "Couldn’t prepare the house-phone line on the phone system yet. Wait a minute and try Download again — " +
+        "don’t upload an old file until this works, or the adapter won’t register.",
+    };
+  }
   const sipServer =
     resolveAtaSipServer({ line_id: ata.line_id, sip_server: ata.sip_server || "" }, db) || "";
   const ataRow = getAtaByLineId(db, ata.line_id);
@@ -339,6 +371,103 @@ const boot = bootstrapAdmin(db);
 const ataHostSync = syncAtaPublicSipHostsFromEnv(db);
 if (ataHostSync > 0) {
   console.log(`Synced ${ataHostSync} ATA sip_server row(s) to mothership host`);
+}
+
+/**
+ * PHONEHOME_SIP_MODE=embedded: this hub writes the Asterisk configuration for
+ * its adapter lines itself (docs/embedded-asterisk.md). Unset: FreePBX sync,
+ * exactly as before.
+ */
+let embeddedPublicIp: string | null = null;
+const embeddedSip: EmbeddedAsterisk | null = embeddedAsteriskEnabled()
+  ? createEmbeddedAsterisk({
+      configDir: asteriskConfigDir(),
+      cli: asteriskCliFromEnv(),
+      owner: asteriskOwner(),
+      autoRestart: !/^(0|false|no|off)$/i.test(
+        String(process.env.PHONEHOME_ASTERISK_AUTO_RESTART || "").trim()
+      ),
+      load: loadEmbeddedInput,
+    })
+  : null;
+if (embeddedSip) {
+  console.log(`[embedded-asterisk] on: Asterisk config in ${asteriskConfigDir()}`);
+}
+
+/** Adapter lines + site settings for the embedded Asterisk config. Throws instead of guessing. */
+async function loadEmbeddedInput(opts: { refreshPublicIp: boolean }): Promise<EmbeddedInput> {
+  const staticSite = embeddedStaticSite();
+  const sources = loadEmbeddedSources();
+  const host = sipPublicHostFromEnv();
+  const forcedPublic = (process.env.PHONEHOME_PUBLIC_MEDIA_IP || "").trim();
+  const wantsPublic =
+    Boolean(forcedPublic) || Boolean(host && host !== "localhost" && !isPrivateIpv4(host));
+  if (wantsPublic && (opts.refreshPublicIp || !embeddedPublicIp)) {
+    const ip = await resolvePublicMediaIp();
+    if (ip) embeddedPublicIp = ip;
+  }
+  if (wantsPublic && !embeddedPublicIp) {
+    throw new Error(
+      `could not resolve a public IPv4 for ${host || "PHONEHOME_PUBLIC_MEDIA_IP"}; the Asterisk config is left as it is`
+    );
+  }
+  const publicIp = wantsPublic ? embeddedPublicIp : null;
+  // Same lan/remote decision as FreePBX sync, so both modes treat a line alike.
+  const lines = listAtaDevices(db).map((ata) => ({
+    ext: ata.sip_extension,
+    secret: ata.sip_password,
+    displayName: ata.display_name,
+    mode: ataFreepbxSyncMode(resolveAtaSipServer(ata, db) || "", {
+      setupMode: ataSetupModeForDevice(db, ata),
+    }),
+  }));
+  const lanMediaIp = await resolveLanMediaIp();
+  if (lines.some((l) => l.mode === "lan") && !lanMediaIp) {
+    throw new Error("could not find this host's LAN IPv4 for home adapters; set PHONEHOME_LAN_MEDIA_IP");
+  }
+  if (lines.some((l) => l.mode === "remote") && !publicIp) {
+    throw new Error(
+      "adapters in other houses need this Mothership's public address: set SIP_PUBLIC_HOST or PUBLIC_BASE_URL"
+    );
+  }
+  const certFile = (process.env.SIP_TLS_CERT_FILE || "").trim();
+  const keyFile = (process.env.SIP_TLS_KEY_FILE || "").trim();
+  if (Boolean(certFile) !== Boolean(keyFile)) {
+    throw new Error("set both SIP_TLS_CERT_FILE and SIP_TLS_KEY_FILE, or neither");
+  }
+  const cert = certFile
+    ? {
+        certPem: fs.readFileSync(certFile, "utf8"),
+        keyPem: fs.readFileSync(keyFile, "utf8"),
+        host: wantsPublic ? host : null,
+      }
+    : null;
+  return {
+    lines,
+    site: {
+      ...staticSite,
+      lanMediaIp,
+      publicIp,
+      localNets: publicIp ? embeddedLocalNets(process.env, lanMediaIp) : [],
+    },
+    sources,
+    cert,
+  };
+}
+
+/** Why this line is not usable yet, or null when its endpoint is in the written config. */
+function embeddedLineProblem(r: ReconcileResult, ext: string): string | null {
+  const skipped = r.skipped.find((s) => s.ext === ext);
+  if (skipped) return skipped.reason;
+  if (!r.configWritten) return r.error || "the Asterisk config could not be written";
+  if (!r.lines.some((l) => l.ext === ext)) return "line missing from the Asterisk config";
+  if (r.missingEndpoints.includes(ext)) return r.error || "Asterisk did not load the line";
+  return null;
+}
+
+/** Lines reach the phone system: FreePBX sync is configured, or embedded Asterisk is on. */
+function sipLinesConfigured(): boolean {
+  return Boolean(embeddedSip) || freepbxSyncConfigured();
 }
 
 const app = express();
@@ -2722,7 +2851,8 @@ app.get("/api/households/:id/lines/:lineId/ata", (req, res) => {
       sip_server: defaultSipServer(),
       sip_extension: "2001",
     },
-    freepbx_sync_configured: freepbxSyncConfigured(),
+    freepbx_sync_configured: sipLinesConfigured(),
+    sip_mode: embeddedSip ? "embedded" : "freepbx",
   });
 });
 
@@ -2818,7 +2948,21 @@ app.put("/api/households/:id/lines/:lineId/ata", async (req, res) => {
       ok: true,
       skipped: true,
     };
-    if (freepbxSyncConfigured()) {
+    let sipPending: "reload" | "restart" | null = null;
+    if (embeddedSip) {
+      const r = await embeddedSip.reconcile("adapter saved");
+      const problem = embeddedLineProblem(r, ata.sip_extension);
+      if (problem) {
+        console.warn(`[embedded-asterisk] save fail ext=${ata.sip_extension} err=${problem}`);
+        freepbx = { ok: false, error: problem };
+      } else {
+        freepbx = {
+          ok: true,
+          created: Boolean(r.lines.find((l) => l.ext === ata.sip_extension)?.added),
+        };
+        sipPending = r.pending ? (r.pending.restart ? "restart" : "reload") : null;
+      }
+    } else if (freepbxSyncConfigured()) {
       const sync = await syncAtaSipSecretToFreepbx(ata.sip_extension, ata.sip_password, {
         sipServer: resolveAtaSipServer(ata, db) || "",
         displayName: ata.display_name,
@@ -2843,6 +2987,7 @@ app.put("/api/households/:id/lines/:lineId/ata", async (req, res) => {
       freepbx_ready: freepbx.ok,
       freepbx_created: Boolean(freepbx.created),
       freepbx_error: freepbx.error || null,
+      ...(embeddedSip ? { sip_mode: "embedded", sip_pending: sipPending } : {}),
       config_server_path:
         normalizeAtaModel(ata.model) === "g100s"
           ? formatFanvilProvisionUrl(base, ata.provision_token)
@@ -2867,6 +3012,8 @@ app.delete("/api/households/:id/lines/:lineId/ata", (req, res) => {
   }
   deleteAtaDevice(db, req.params.lineId);
   ataStatusCache.delete(req.params.lineId);
+  // Embedded Asterisk: the removed adapter's SIP login stops working at once.
+  if (embeddedSip) void embeddedSip.reconcile("adapter removed");
   res.json({ ok: true });
 });
 
@@ -2899,7 +3046,7 @@ app.post("/api/households/:id/lines/:lineId/ata/reboot", async (req, res) => {
   if (!ata.sip_extension) {
     return res.status(400).json({ error: "Save connection details first" });
   }
-  if (!freepbxSyncConfigured()) {
+  if (!sipLinesConfigured()) {
     return res.status(503).json({
       error: "Remote reboot isn’t available on this Mothership yet (FreePBX sync not configured).",
     });
@@ -2915,7 +3062,9 @@ app.post("/api/households/:id/lines/:lineId/ata/reboot", async (req, res) => {
     });
   }
 
-  const result = await rebootAtaViaFreepbx(ata.sip_extension);
+  const result = embeddedSip
+    ? await embeddedSip.notify(ata.sip_extension, "reboot")
+    : await rebootAtaViaFreepbx(ata.sip_extension);
   if (!result.ok) {
     console.warn(`[ata/reboot] fail line=${lineId} ext=${ata.sip_extension} err=${result.error}`);
     return res.status(502).json({
@@ -2970,7 +3119,7 @@ app.post("/api/households/:id/lines/:lineId/ata/push", async (req, res) => {
 
   const base = publicBaseUrl(req);
   // Same gate as Download — one-tap must not push a secret FreePBX rejects.
-  if (freepbxSyncConfigured()) {
+  if (sipLinesConfigured()) {
     const gate = await ensureFreepbxHasAtaSecret(ata);
     if (!gate.ok) return res.status(503).json({ error: gate.error });
   }
@@ -3045,7 +3194,7 @@ function serveAtaDownload(req: express.Request, res: express.Response) {
   // Critical for remote parents: never hand out XML FreePBX won’t accept.
   // Parent Download records last_config_download_at only — not last_provision_at.
   void (async () => {
-    if (freepbxSyncConfigured()) {
+    if (sipLinesConfigured()) {
       const gate = await ensureFreepbxHasAtaSecret(ata);
       if (!gate.ok) {
         res.status(503).json({ error: gate.error });
@@ -6701,6 +6850,11 @@ app.post("/api/bridge/treehouse/leave", (req, res) => {
 
 /** Push every ATA line to FreePBX. Returns true only when all of them succeeded. */
 async function reconcileAtaLines(reason: string): Promise<boolean> {
+  if (embeddedSip) {
+    // One config holds every line; the public IP change path re-resolves it.
+    const r = await embeddedSip.reconcile(reason);
+    return r.configWritten && r.skipped.length === 0 && r.missingEndpoints.length === 0;
+  }
   const atas = listAtaDevices(db);
   let ok = 0;
   let fail = 0;
@@ -6759,12 +6913,17 @@ server.listen(PORT, () => {
   // Automagic: push media_address / lan|remote mode for every ATA on boot so
   // cousins never stay on a silent ring/no-audio FreePBX endpoint after a deploy,
   // and again whenever the public address changes.
-  if (freepbxSyncConfigured()) {
+  if (sipLinesConfigured()) {
     const check = () =>
       publicIpWatch
         .check()
         .catch((e) => console.warn("[freepbx-sync] reconcile error:", (e as Error).message || e));
     void check();
     setInterval(check, 5 * 60_000).unref();
+  }
+  // Embedded Asterisk: also pick up line changes that have no hook of their own
+  // (a deleted line or household). A tick with no change touches nothing.
+  if (embeddedSip) {
+    setInterval(() => void embeddedSip.reconcile("periodic"), 60_000).unref();
   }
 });
