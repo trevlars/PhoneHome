@@ -4654,8 +4654,10 @@ function migrateWizardResolveStep(transfer) {
 function bindMigrateWizard() {
   if (!document.getElementById("migrate-wizard")) return;
 
+  // Redraw after each step. The wizard lives in Parent → Start your own Mothership;
+  // there is no "parent" screen (Parent is screen "home" with nav "controls").
   const refreshWizard = async () => {
-    if (state.screen === "parent") render();
+    if (document.getElementById("migrate-wizard")) render();
   };
 
   document.getElementById("migrate-pack-btn")?.addEventListener("click", async () => {
