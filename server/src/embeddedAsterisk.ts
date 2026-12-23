@@ -120,7 +120,7 @@ export function isPrivateIpv4(s: string | null | undefined): boolean {
   return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
-/** "10.0.4.27/22" -> "10.0.4.0/22". Null for anything that is not IPv4 CIDR. */
+/** "192.168.1.42/22" -> "192.168.0.0/22". Null for anything that is not IPv4 CIDR. */
 export function cidrNetwork(cidr: string): string | null {
   const m = CIDR_RE.exec(String(cidr || "").trim());
   if (!m || !isIpv4(m[1]!)) return null;
@@ -590,7 +590,7 @@ export function defaultRouteSourceIp(): Promise<string | null> {
   });
 }
 
-/** The interface network that holds `ip`, e.g. 10.0.4.0/22. */
+/** The interface network that holds `ip`, e.g. 192.168.1.0/24. */
 export function lanNetworkFor(
   ip: string,
   interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces()
