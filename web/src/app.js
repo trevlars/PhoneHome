@@ -466,8 +466,6 @@ function lockNativeViewportZoom() {
 }
 
 const SITE_LEGAL_PAGES = new Set(["privacy.html", "support.html", "terms.html", "refund.html"]);
-/** Checkout stays in Safari (App Store–safe link-out); everything else on the site opens in-app. */
-const SITE_SAFARI_ONLY = /^\/(buy|trial|buy-success)(\.html)?$/i;
 
 /** PhoneHome site URL for an in-app sheet, or "" when the link should keep its normal behavior. */
 function inAppSiteUrl(href) {
@@ -499,7 +497,6 @@ function inAppSiteUrl(href) {
   }
   if (url.protocol !== "https:") return "";
   if (url.host !== siteHost && url.host !== "phonehome.pages.dev") return "";
-  if (SITE_SAFARI_ONLY.test(url.pathname)) return "";
   return url.toString();
 }
 
@@ -774,7 +771,6 @@ async function loadMothershipBootstrap() {
   try {
     const data = await fetch("/api/bootstrap", { credentials: "same-origin", headers: sessionAuthHeaders() }).then((r) => r.json());
     state.mothershipBootstrap = data;
-    if (data?.license) state.hostLicense = data.license;
     return data;
   } catch {
     state.mothershipBootstrap = null;
@@ -1981,9 +1977,7 @@ const state = {
   ataLanPush: null,
   /** This Mothership's PUBLIC_BASE_URL from /api/health ("" until known). */
   publicBaseUrl: "",
-  /** Host license from /api/license or /api/health (trial / licensed / grace / locked). */
-  hostLicense: null,
-  /** @type {{ initialized?: boolean, setupCode?: string|null, license?: object }|null} */
+  /** @type {{ initialized?: boolean, setupCode?: string|null }|null} */
   mothershipBootstrap: null,
   /** Epoch ms — poll ATA status until then after download/push. */
   ataWatchUntil: 0,
@@ -4402,15 +4396,6 @@ async function refreshHealthCaps() {
   } catch {
     /* leave previous value */
   }
-  try {
-    // Host-only: other family members get 403 and never hold license state.
-    const res = await fetch("/api/license", { credentials: "same-origin", headers: sessionAuthHeaders() });
-    const license = res.ok ? await res.json().catch(() => null) : null;
-    state.hostLicense = license?.state ? license : null;
-  } catch {
-    /* optional on older hubs */
-  }
-  await refreshHostReferralCode();
 }
 
 /** This Mothership's public hostname (from PUBLIC_BASE_URL), or "" when unknown. */
@@ -4419,34 +4404,6 @@ function publicSipHostGuess() {
     return state.publicBaseUrl ? new URL(state.publicBaseUrl).hostname : "";
   } catch {
     return "";
-  }
-}
-
-/** Fill referralCode from control when the signed license predates `ref` claims. */
-async function refreshHostReferralCode() {
-  // Only the Mothership host has a referral code; nobody else's app contacts control.
-  if (!state.mothership?.is_operator) return;
-  const lic = state.hostLicense;
-  const instanceId = String(lic?.instanceId || "").trim();
-  if (!instanceId || lic?.referralCode) return;
-  // Same-origin works when the UI is served via Caddy :8443 (/v1 → control).
-  // On the LAN, fall back to this Mothership's public front door (PUBLIC_BASE_URL).
-  const bases = [""];
-  if (state.publicBaseUrl && state.publicBaseUrl !== location.origin) bases.push(state.publicBaseUrl);
-  for (const base of bases) {
-    try {
-      const res = await fetch(
-        `${base}/v1/host-license/referral?instanceId=${encodeURIComponent(instanceId)}`
-      );
-      if (!res.ok) continue;
-      const data = await res.json().catch(() => ({}));
-      if (data.referral_code) {
-        state.hostLicense = { ...lic, referralCode: String(data.referral_code) };
-        return;
-      }
-    } catch {
-      /* try next */
-    }
   }
 }
 
@@ -4459,7 +4416,7 @@ function purchaseLinksAllowed() {
   return state.appStorefront === "USA";
 }
 
-/** Prices, promo codes, and referral rewards stay on the website — never in the iOS app (App Review 3.1.1). */
+/** No prices in the iOS app (App Review 3.1.1) — e.g. the Circle billing example text. */
 function pricesShownInApp() {
   return !isNativeIosShell();
 }
@@ -4479,29 +4436,7 @@ async function loadAppStorefront(kit) {
   }
 }
 
-/** App Store–safe: status + Safari/web link — no in-app checkout. */
-function storefrontBuyBaseUrl() {
-  const raw = String(state.hostLicense?.buyUrl || "https://phonehome.pages.dev/buy.html").trim();
-  if (!raw) return "https://phonehome.pages.dev/buy.html";
-  if (/buy\.html?(\?|$)/i.test(raw) || /\/buy(\?|$)/i.test(raw)) return raw.replace(/\/buy(\?|$)/i, "/buy.html$1");
-  if (raw.endsWith("/")) return `${raw}buy.html`;
-  return raw.includes("buy") ? raw : `${raw.replace(/\/$/, "")}/buy.html`;
-}
-
-function storefrontTrialBaseUrl() {
-  try {
-    const buy = new URL(storefrontBuyBaseUrl());
-    buy.pathname = buy.pathname.replace(/buy\.html?$/i, "trial.html").replace(/\/buy$/i, "/trial.html");
-    if (!/trial\.html$/i.test(buy.pathname)) buy.pathname = "/trial.html";
-    buy.search = "";
-    return buy.toString();
-  } catch {
-    return "https://phonehome.pages.dev/trial.html";
-  }
-}
-
-// Policy / info pages always live on the public site, even when a Mothership
-// overrides HOST_LICENSE_BUY_URL to point checkout at itself.
+// Policy / info pages always live on the public site.
 function storefrontPageUrl(page) {
   const file = String(page || "").replace(/^\//, "");
   return `https://phonehome.pages.dev/${file}`;
@@ -4533,216 +4468,31 @@ function mothershipHostYourOwnHtml() {
       ${mothershipFooterLinksHtml([[support, "Setup help"]])}
     </section>`;
   }
-  const trial = hostLicenseStorefrontTrialUrl();
   const downloads = storefrontPageUrl("downloads.html");
   const compare = storefrontPageUrl("compare.html");
   const support = storefrontPageUrl("support.html");
-  const buy = hostLicenseStorefrontBuyUrl();
   const ext = 'target="_blank" rel="noopener noreferrer"';
   return `
     <section class="mothership-path-card mothership-path-host" aria-label="Host your own Mothership">
       <p class="tiny mothership-path-lede">
-        Host a private ${mothershipTermHtml()} for your family. ${
-          pricesShownInApp()
-            ? "<strong>30-day free trial</strong>, then <strong>$25/year</strong> — the iPhone app stays free."
-            : "Start with a <strong>free 30-day trial</strong> on our website — the app itself stays free."
-        }
+        Host a private ${mothershipTermHtml()} for your family. It’s <strong>free</strong>: no trial, no license key.
       </p>
       <p class="mothership-host-req" role="note"><strong>You’ll need an always-on computer.</strong> An old laptop, Windows PC, Mac, or home server that stays on 24/7. This iPhone can’t be the server.</p>
       <div class="auth-cta-stack mothership-path-ctas">
-        <a class="primary btn-block" href="${trial}" ${ext}>Start free Mothership trial</a>
-        <a class="ghost btn-block" href="${downloads}" ${ext}>Download &amp; self-host</a>
+        <a class="primary btn-block" href="${downloads}" ${ext}>Download the Mothership</a>
       </div>
-      <p class="tiny mothership-cta-note">Trial and checkout happen on our website, never in the app.</p>
       ${MOTHERSHIP_OWN_ADDRESS_LINK}
       ${mothershipFooterLinksHtml([
         [compare, "Compare"],
-        [buy, "Skip the trial"],
         [support, "Setup help"],
       ])}
     </section>`;
 }
 
-/**
- * Build storefront buy URL with instance + spinoff promo / referral query params.
- * @param {{ spinoff?: boolean, ref?: string, instanceId?: string|null }} [opts]
- */
-function hostLicenseStorefrontBuyUrl(opts = {}) {
-  let url;
-  try {
-    url = new URL(storefrontBuyBaseUrl());
-  } catch {
-    url = new URL("https://phonehome.pages.dev/buy.html");
-  }
-  const instanceId = String(opts.instanceId ?? state.hostLicense?.instanceId ?? "").trim();
-  if (instanceId) url.searchParams.set("instanceId", instanceId);
-  if (opts.spinoff) {
-    url.searchParams.set("promo", "OWNMS5");
-    url.searchParams.set("source", "spinoff");
-  }
-  const ref = String(opts.ref || "").trim();
-  if (ref) url.searchParams.set("ref", ref);
-  return url.toString().replace(/"/g, "");
-}
-
-function hostLicenseStorefrontTrialUrl(opts = {}) {
-  let url;
-  try {
-    url = new URL(storefrontTrialBaseUrl());
-  } catch {
-    url = new URL("https://phonehome.pages.dev/trial.html");
-  }
-  if (opts.spinoff) url.searchParams.set("source", "spinoff");
-  const ref = String(opts.ref || "").trim();
-  if (ref) url.searchParams.set("ref", ref);
-  return url.toString().replace(/"/g, "");
-}
-
-function hostLicenseBannerHtml() {
-  const lic = state.hostLicense;
-  // License state is for the Mothership host only — never kids, grandparents, or other parents.
-  // Child mode and grandparent preview run on the host's session, but the screen belongs to them.
-  if (!state.mothership?.is_operator || isKidExperience() || isGpPreviewMode()) return "";
-  if (!lic?.state || lic.state === "licensed") return "";
-  const buy = hostLicenseStorefrontBuyUrl({ instanceId: lic.instanceId });
-  if (lic.state === "trial") {
-    const days = lic.daysLeft ?? "?";
-    if (!purchaseLinksAllowed()) {
-      return `<div class="banner banner-warn host-license-banner" role="status">Trial — ${days} day(s) left.</div>`;
-    }
-    return `<div class="banner banner-warn host-license-banner" role="status">Trial — ${days} day(s) left. <a href="${buy}" target="_blank" rel="noopener">${pricesShownInApp() ? "Subscribe $25/year" : "Subscribe on our website"}</a>${pricesShownInApp() ? " (opens website)" : ""}.</div>`;
-  }
-  if (lic.state === "grace") {
-    const days = lic.graceDaysLeft ?? "?";
-    const lead = `Host license grace period — background ringing stays on for ${days} more day(s). Calls keep working either way.`;
-    if (!purchaseLinksAllowed()) {
-      return `<div class="banner banner-warn host-license-banner" role="status">${lead}</div>`;
-    }
-    return `<div class="banner banner-warn host-license-banner" role="status">${lead} <a href="${buy}" target="_blank" rel="noopener">${pricesShownInApp() ? "Renew $25/year" : "Renew on our website"}</a></div>`;
-  }
-  if (lic.state === "expired") {
-    const lead = lic.kind === "trial" ? "Trial ended" : "License expired";
-    const relay = lic.pushRelay || null;
-    const ringingUntil = relayEntitlementEndLabel(relay);
-    const base = `${lead} — calls, house phones, and settings keep working.`;
-    // Outside the US storefront the iOS app may not point at off-app purchases (App Review 3.1.3(f)).
-    if (!purchaseLinksAllowed()) {
-      const status = ringingUntil
-        ? ` Background ringing stays on until ${ringingUntil}.`
-        : relay?.configured === false
-          ? ""
-          : " Closed iPhones ring only while the app is open.";
-      return `<div class="banner banner-warn host-license-banner" role="status">${base}${status}</div>`;
-    }
-    const verb = lic.kind === "trial" ? "buy" : "renew";
-    const status = ringingUntil
-      ? ` Background ringing stays on until ${ringingUntil}; ${verb} a host license to keep it on.`
-      : relay?.configured === false
-        ? ""
-        : ` Closed iPhones only ring once you ${verb} a host license.`;
-    return `<div class="banner banner-warn host-license-banner" role="status">${base}${status} <a href="${buy}" target="_blank" rel="noopener">${lic.kind === "trial" ? "Buy" : "Renew"} on the website</a>, then paste the license under Parent → Mothership.</div>`;
-  }
-  return "";
-}
-
-/** "Dec 20" when the push relay still covers this Mothership (trial or license grace), else "". */
-function relayEntitlementEndLabel(relay) {
-  const end = Date.parse(String(relay?.entitlementEnd || ""));
-  if (!Number.isFinite(end) || end <= Date.now()) return "";
-  try {
-    return new Date(end).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return new Date(end).toISOString().slice(0, 10);
-  }
-}
-
-/** Background-ringing (push relay) line for the operator's license panel. */
-function hostPushRelayStatusHtml(lic) {
-  const relay = lic?.pushRelay;
-  if (!relay) return "";
-  let text;
-  if (!relay.configured) {
-    text = "Background ringing service isn’t set up on this Mothership, so closed iPhones ring only when the app is open.";
-  } else if (relay.tokenExpiresAt) {
-    const until = relayEntitlementEndLabel(relay);
-    text = `Background ringing: on — closed iPhones ring for incoming calls${until ? ` (covered until ${until})` : ""}.`;
-  } else if (relay.lastError === "push_not_entitled") {
-    text = purchaseLinksAllowed()
-      ? `Background ringing: off — ${lic.kind === "trial" ? "buy" : "renew"} a host license to turn it back on. Calls still work while the app is open.`
-      : "Background ringing: off — closed iPhones ring only while the app is open. Calls still work.";
-  } else {
-    text = "Background ringing: turns on with the next incoming call.";
-  }
-  return `<p class="tiny" id="host-push-relay-status">${text}</p>`;
-}
-
-/** Parent → Mothership (operators): license paste + referral share + peering. */
-function hostLicenseParentPanelHtml() {
-  const lic = state.hostLicense;
-  const buy = hostLicenseStorefrontBuyUrl({ instanceId: lic?.instanceId });
-  const stateLabel = lic?.state || "unknown";
-  const days =
-    lic?.state === "grace"
-      ? `${lic.graceDaysLeft ?? "?"} grace day(s) left`
-      : lic?.daysLeft != null
-        ? `${lic.daysLeft} day(s) left`
-        : "";
-  const instance = String(lic?.instanceId || "").replace(/</g, "");
-  const referralCode = String(lic?.referralCode || "").replace(/</g, "");
-  const shareBuy = referralCode
-    ? `https://phonehome.pages.dev/buy.html?ref=${encodeURIComponent(referralCode)}&promo=OWNMS5&source=spinoff`
-    : "";
-  const paid = lic?.kind === "licensed";
+/** Parent → Mothership (operators): link this Mothership with another one. */
+function mothershipPeeringPanelHtml() {
   return `<div class="parent-field" style="margin-top:0;padding-top:0;border-top:0">
-    <h3 class="parent-subhead">Host license</h3>
-    <p class="tiny">Status: <strong>${String(stateLabel).replace(/</g, "")}</strong>${
-      days ? ` · ${days}` : ""
-    }. ${String(lic?.message || "").replace(/</g, "")}</p>
-    ${hostPushRelayStatusHtml(lic)}
-    <p class="tiny">Nothing stops working if the license lapses: calls, house phones, voicemail, settings, export, and account deletion always work.</p>
-    ${
-      paid
-        ? `<p class="tiny">Renewals install themselves. <button type="button" class="linkish inline" id="host-license-check-renewal">Check for a renewed license now</button></p>
-    ${
-      purchaseLinksAllowed()
-        ? `<p class="tiny"><button type="button" class="ghost" id="host-license-billing">Manage billing / cancel</button> Opens Stripe’s billing page: cancel, change card, or download receipts.</p>`
-        : ""
-    }`
-        : ""
-    }
-    <p class="tiny" id="host-license-action-status" aria-live="polite"></p>
-    ${
-      instance
-        ? `<p class="tiny">Instance id (for checkout): <code id="host-license-instance">${instance}</code>
-            <button type="button" class="linkish inline" id="copy-host-license-instance">Copy</button></p>`
-        : ""
-    }
-    ${
-      purchaseLinksAllowed()
-        ? `<p class="tiny">Buy on the website${pricesShownInApp() ? " ($25/year)" : ""}, then paste the signed license here once — payment is never inside the iPhone app.</p>
-    <p class="tiny"><a href="${buy}" target="_blank" rel="noopener">Open buy / renew page</a></p>`
-        : `<p class="tiny">Paste the signed license key here.</p>`
-    }
-    <label for="host-license-blob">License key</label>
-    <textarea id="host-license-blob" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste license from email / downloads…"></textarea>
-    <button type="button" class="primary" id="host-license-activate" style="margin-top:10px">Activate license</button>
-    <p class="tiny" id="host-license-activate-status" aria-live="polite"></p>
-    ${
-      !purchaseLinksAllowed() || !pricesShownInApp()
-        ? ""
-        : referralCode
-        ? `<h3 class="parent-subhead" style="margin-top:1.25rem">Your referral code</h3>
-    <p class="tiny">When someone starts their own Mothership with your link, they get $5 off year one and you get $3 toward your next bill.</p>
-    <p class="tiny">Code: <code id="host-referral-code">${referralCode}</code>
-      <button type="button" class="linkish inline" id="copy-host-referral-code">Copy</button></p>
-    <p class="tiny"><a href="${shareBuy}" target="_blank" rel="noopener" id="host-referral-share-link">Share buy link</a>
-      <button type="button" class="linkish inline" id="copy-host-referral-link">Copy link</button></p>`
-        : lic?.state === "licensed" || lic?.state === "grace"
-          ? `<h3 class="parent-subhead" style="margin-top:1.25rem">Your referral code</h3>
-    <p class="tiny" id="host-referral-pending">Looking up your shareable code… If this stays empty, renew once or open Parent while on your public Mothership URL.</p>`
-          : ""
-    }
-    <h3 class="parent-subhead" style="margin-top:1.25rem">Peer another Mothership</h3>
+    <h3 class="parent-subhead">Peer another Mothership</h3>
     <p class="tiny">After a friend-intro split, link servers so Circles can still call. Operators only.</p>
     <button type="button" class="ghost" id="peer-invite-btn">Create peer invite</button>
     <label for="peer-join-url" style="margin-top:8px;display:block">Or paste their invite URL</label>
@@ -4997,7 +4747,7 @@ function bindMigrateWizard() {
     await saveMigrateTransfer(t);
     await refreshWizard();
   });
-  document.getElementById("migrate-trial-link")?.addEventListener("click", () => {
+  document.getElementById("migrate-download-link")?.addEventListener("click", () => {
     void (async () => {
       const t = { ...(state.migrateTransfer || {}), step: "connect" };
       state.migrateTransfer = t;
@@ -5244,17 +4994,12 @@ function bindMigrateWizard() {
   });
 }
 function startOwnMothershipWizardHtml(transfer) {
-  const trialUrl = hostLicenseStorefrontTrialUrl({ spinoff: true });
-  const buyUrl = hostLicenseStorefrontBuyUrl({ spinoff: true, instanceId: "" });
+  const downloadsUrl = storefrontPageUrl("downloads.html");
   const step = migrateWizardResolveStep(transfer);
   const onNewHub = migrateTransferOriginsDiffer(transfer?.fromUrl);
   const isOp = Boolean(state.mothership?.is_operator);
-  const licOk =
-    state.hostLicense?.state === "licensed" ||
-    state.hostLicense?.state === "grace" ||
-    state.hostLicense?.state === "trial";
-  // License state is host-only now (and never locks), so being the operator of the new hub counts.
-  const alreadyOwnHub = Boolean(onNewHub && (isOp || licOk));
+  // Being the operator of the new hub means it's already yours.
+  const alreadyOwnHub = Boolean(onNewHub && isOp);
   const pending = transfer?.importResult?.pendingExternalContacts || [];
   const ataIds = transfer?.importResult?.ataLineIds || [];
   const kidsRestored = transfer?.importResult
@@ -5278,17 +5023,14 @@ function startOwnMothershipWizardHtml(transfer) {
       <h3 class="parent-subhead">2. Get your Mothership</h3>
       ${
         purchaseLinksAllowed()
-          ? `<p class="tiny">Install a trial or buy your own hub${
-              pricesShownInApp() ? ` (<strong>$20</strong> year one with <code>OWNMS5</code>)` : " on our website"
-            } on a computer that stays on 24/7 — an old laptop, Windows PC, Mac, or home server. Softphones stay free; thrift / cordless RJ11 phones use an HT801.</p>
-      <p style="margin:8px 0"><a class="primary" href="${trialUrl}" target="_blank" rel="noopener" id="migrate-trial-link" style="display:inline-block;text-decoration:none;padding:10px 14px;border-radius:8px">Open trial</a></p>
-      <p style="margin:8px 0"><a href="${buyUrl}" target="_blank" rel="noopener">${pricesShownInApp() ? "Buy with $5 off (OWNMS5)" : "Buy on our website"}</a></p>
+          ? `<p class="tiny">Install your own hub — it’s free — on a computer that stays on 24/7: an old laptop, Windows PC, Mac, or home server. Softphones stay free; thrift / cordless RJ11 phones use an HT801.</p>
+      <p style="margin:8px 0"><a class="primary" href="${downloadsUrl}" target="_blank" rel="noopener" id="migrate-download-link" style="display:inline-block;text-decoration:none;padding:10px 14px;border-radius:8px">Download the Mothership</a></p>
       <p class="tiny"><a href="https://phonehome.pages.dev/compare.html" target="_blank" rel="noopener">How PhoneHome compares →</a></p>`
           : `<p class="tiny">Set up your own Mothership on a computer that stays on 24/7 — an old laptop, Windows PC, Mac, or home server — then continue. Softphones stay free; thrift / cordless RJ11 phones use an HT801.</p>`
       }
       ${
         alreadyOwnHub
-          ? `<p class="tiny">You’re already on a different licensed hub — skip ahead.</p>
+          ? `<p class="tiny">You already host a different Mothership — skip ahead.</p>
              <button type="button" class="primary" id="migrate-skip-get">Continue to restore</button>`
           : `<button type="button" class="ghost" id="migrate-have-hub" style="margin-top:8px">I already have my hub URL</button>`
       }
@@ -5366,7 +5108,7 @@ function startOwnMothershipWizardHtml(transfer) {
 
   return `<div class="parent-field" style="margin-top:0;padding-top:0;border-top:0" id="migrate-wizard" data-migrate-step="${step}">
     <p class="tiny">Move your Pod to a Mothership you host${
-      purchaseLinksAllowed() && pricesShownInApp() ? ` — <strong>$20 first year</strong> with <code>OWNMS5</code>, then $25/year` : ""
+      purchaseLinksAllowed() ? " (it’s free)" : ""
     }. Transfer rides on this device across Change Mothership.</p>
     ${migrateWizardProgressHtml(step)}
     ${body}
@@ -5602,7 +5344,6 @@ async function placeCall(toLineId) {
     paintToast();
     return;
   }
-  // No license gate: calling works in every license state.
   if (state.call || state.group) return;
   if (!toLineId || toLineId === state.activeLineId) return;
   exitSpeedDialEditMode();
@@ -15116,7 +14857,7 @@ function joinOrHostChoiceHtml({ interactive = false, selected = "" } = {}) {
         <span class="choice-q">Starting fresh?</span>
         <span class="scene-connect-glyph">${mothershipGlyphHtml()}</span>
         <strong>Host</strong>
-        <small>${purchaseLinksAllowed() ? "Needs an always-on computer · 30-day trial" : "Needs an always-on computer at home"}</small>
+        <small>${purchaseLinksAllowed() ? "Needs an always-on computer · free" : "Needs an always-on computer at home"}</small>
       </${tag}>
     </div>`;
 }
@@ -15971,98 +15712,6 @@ function paintHostNetworkConfig(config) {
   if (token && config.hasDuckDnsToken && !token.value) {
     token.placeholder = "saved — paste to replace";
   }
-}
-
-/** Compact host-license paste for claim onboarding (same activate API as Parent → Mothership). */
-function hostLicenseOnboardHtml() {
-  const lic = state.hostLicense || state.mothershipBootstrap?.license;
-  if (!lic?.state) return "";
-  const buy = hostLicenseStorefrontBuyUrl({ instanceId: lic.instanceId });
-  const instance = String(lic.instanceId || "").replace(/</g, "");
-  const ended = lic.state === "expired";
-  const grace = lic.state === "grace";
-  const trial = lic.state === "trial";
-  const days =
-    grace && lic.graceDaysLeft != null
-      ? `${lic.graceDaysLeft} grace day(s) left`
-      : trial && lic.daysLeft != null
-        ? `${lic.daysLeft} day(s) left`
-        : "";
-  return `
-    <section class="sheet auth-sheet ms-op-card ms-op-license${ended ? " ms-op-license-locked" : ""}" aria-labelledby="ms-op-lic-title">
-      <h2 id="ms-op-lic-title" class="ms-op-section-title">Host license</h2>
-      <p class="tiny ms-op-section-lede">Status: <strong>${String(lic.state).replace(/</g, "")}</strong>${
-        days ? ` · ${days}` : ""
-      }. ${String(lic.message || "").replace(/</g, "")}</p>
-      ${
-        instance
-          ? `<p class="tiny">Instance id (for checkout): <code id="host-license-instance">${instance}</code>
-              <button type="button" class="linkish inline" id="copy-host-license-instance">Copy</button></p>`
-          : ""
-      }
-      <p class="tiny">${
-        !purchaseLinksAllowed()
-          ? ended
-            ? "Trial ended — calls keep working. Paste a license key here to keep closed iPhones ringing."
-            : "Paste the signed license key here (also under Parent → Mothership after you claim)."
-          : ended
-          ? `Trial ended — calls keep working. Buy${pricesShownInApp() ? " ($25/year)" : ""} on the website and paste the key here to keep closed iPhones ringing.`
-          : "You can buy anytime. Paste the signed license key here once (also under Parent → Mothership after you claim); renewals install themselves."
-      }</p>
-      ${purchaseLinksAllowed() ? `<p class="tiny"><a href="${buy}" target="_blank" rel="noopener">Open buy / renew page</a></p>` : ""}
-      <div class="auth-field">
-        <label for="host-license-blob">License key</label>
-        <textarea id="host-license-blob" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste license from email / buy-success…"></textarea>
-      </div>
-      <button type="button" class="primary btn-block" id="host-license-activate">Activate license</button>
-      <p class="tiny" id="host-license-activate-status" aria-live="polite"></p>
-    </section>`;
-}
-
-function wireHostLicenseActivate() {
-  document.getElementById("copy-host-license-instance")?.addEventListener("click", async () => {
-    const text = String(
-      state.hostLicense?.instanceId || state.mothershipBootstrap?.license?.instanceId || ""
-    ).trim();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setFlash("Instance id copied", "ok");
-    } catch {
-      setFlash("Could not copy", "warn");
-    }
-  });
-  document.getElementById("host-license-activate")?.addEventListener("click", async () => {
-    const blob = String(document.getElementById("host-license-blob")?.value || "").trim();
-    const statusEl = document.getElementById("host-license-activate-status");
-    if (!blob) {
-      if (statusEl) statusEl.textContent = "Paste a license key first.";
-      return;
-    }
-    if (statusEl) statusEl.textContent = "Activating…";
-    try {
-      const res = await fetch("/api/license/activate", {
-        method: "POST",
-        headers: sessionAuthHeaders({ "content-type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify({ license: blob }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (statusEl) statusEl.textContent = data.error || "Activation failed";
-        setFlash(data.error || "License activation failed", "warn");
-        return;
-      }
-      state.hostLicense = data;
-      if (state.mothershipBootstrap) state.mothershipBootstrap.license = data;
-      if (statusEl) statusEl.textContent = "License active.";
-      setFlash("Host license activated", "ok");
-      render();
-    } catch {
-      if (statusEl) statusEl.textContent = "Network error — try again.";
-      setFlash("Could not reach mothership", "warn");
-    }
-  });
 }
 
 function wireHostNetworkPrefs() {
@@ -16947,7 +16596,7 @@ function renderHost() {
       : "Set up your network";
   const lede = needsAuth
     ? operatorOnboard
-      ? `This Mac is running your family server (30-day trial). Set a reachable HTTPS hostname below, then claim with the setup code.`
+      ? `This Mac is running your family server. Set a reachable HTTPS hostname below, then claim with the setup code.`
       : `Enter the ${mothershipTermHtml({ strong: false, label: "Mothership setup code" })} (from whoever runs the server).`
     : needsFamily
       ? familyLede
@@ -16964,15 +16613,9 @@ function renderHost() {
           ? `<header class="ms-op-header">
               ${mothershipOperatorBrandHtml()}
               ${
-                (state.hostLicense || state.mothershipBootstrap?.license)?.state === "expired"
-                  ? `<span class="ms-op-chip ms-op-chip-locked">${
-                      (state.hostLicense || state.mothershipBootstrap?.license)?.kind === "trial"
-                        ? "Trial ended"
-                        : "License expired"
-                    }</span>`
-                  : needsAuth
-                    ? `<span class="ms-op-chip">30-day trial</span>`
-                    : `<span class="ms-op-chip ms-op-chip-ok">Host</span>`
+                needsAuth
+                  ? `<span class="ms-op-chip">Free</span>`
+                  : `<span class="ms-op-chip ms-op-chip-ok">Host</span>`
               }
             </header>`
           : ""
@@ -16983,7 +16626,6 @@ function renderHost() {
         <p class="auth-lede">${lede}</p>
       </div>
       ${operatorOnboard && needsAuth ? hostNetworkPrefsHtml(net) : ""}
-      ${operatorOnboard && needsAuth ? hostLicenseOnboardHtml() : ""}
       <div class="sheet auth-sheet${operatorOnboard ? " ms-op-card" : ""}">
         ${flashHtml("inline")}
         ${
@@ -17053,11 +16695,7 @@ function renderHost() {
   `;
 
   if (operatorOnboard && needsAuth) {
-    if (!state.hostLicense && state.mothershipBootstrap?.license) {
-      state.hostLicense = state.mothershipBootstrap.license;
-    }
     wireHostNetworkPrefs();
-    wireHostLicenseActivate();
     // Refresh network fields if bootstrap omitted them (older hub) or after Preferences writes.
     void api("/api/host/network")
       .then((cfg) => paintHostNetworkConfig(cfg))
@@ -18716,7 +18354,6 @@ function renderPhone() {
       <div class="phone-stack">
         <div class="phone-fit-chrome">
           ${gpPreviewBannerHtml()}
-          ${hostLicenseBannerHtml()}
           ${state.celebrate && !isGpPreviewMode() ? `<p class="celebrate-banner">${state.celebrate}</p>` : ""}
           ${isGpPreviewMode() ? "" : liveCallBannerHtml(hh)}
           ${isGpPreviewMode() ? "" : newVoicemailBannerHtml(hh)}
@@ -20467,14 +20104,14 @@ const PARENT_SEARCH_META = [
     kind: "section",
     title: "Start your own Mothership",
     keywords:
-      "start own mothership spinoff leave take pod migrate export depart trial ownms5 referral buy license host hub split friend",
+      "start own mothership spinoff leave take pod migrate export depart free download host hub split friend",
   },
   {
     id: "parent-mothership",
     kind: "section",
     title: "Mothership",
     keywords:
-      "mothership admin operator server owner host hub pods lines health password reset billing sibling circle capacity overview referral code share",
+      "mothership admin operator server owner host hub pods lines health password reset billing sibling circle capacity overview peer peering",
   },
   {
     id: "parent-account",
@@ -22502,8 +22139,8 @@ function renderControls() {
         ${parentSecToggle(
           "parent-own-mothership",
           "Start your own Mothership",
-          purchaseLinksAllowed() && pricesShownInApp()
-            ? "Leave this hub, host your own ($20 first year), keep Circles via peering."
+          purchaseLinksAllowed()
+            ? "Leave this hub, host your own for free, keep Circles via peering."
             : "Leave this hub, host your own, keep Circles via peering.",
           accOpen === "parent-own-mothership",
           "mothership"
@@ -22521,7 +22158,7 @@ ${
         ${parentSecToggle(
           "parent-mothership",
           "Mothership",
-          "Server overview, host license, referral share, Pods, and sibling Circle billing.",
+          "Server overview, peering, Pods, and sibling Circle billing.",
           accOpen === "parent-mothership",
           "mothership",
           mothershipChip
@@ -22529,7 +22166,7 @@ ${
         <div class="parent-sec-body" id="parent-mothership-body" role="region" aria-labelledby="parent-mothership-toggle"${
           accOpen === "parent-mothership" ? "" : " hidden"
         }>
-          ${hostLicenseParentPanelHtml()}
+          ${mothershipPeeringPanelHtml()}
           <div class="parent-field mothership-operator-entry">
             <p class="tiny">You operate this ${mothershipTermHtml({ strong: false })}. Open admin for connection health, Pod map, password resets, co-operators, and optional sibling Circle billing.</p>
             <button type="button" class="primary mothership-cta" id="open-mothership-admin">${mothershipGlyphHtml("inline")}Open Mothership admin</button>
@@ -22605,7 +22242,7 @@ ${
           · <a href="${storefrontPageUrl("terms.html")}" target="_blank" rel="noopener noreferrer">Terms</a>
           · <a href="${storefrontPageUrl("support.html")}" target="_blank" rel="noopener noreferrer">Support</a>
         </p>
-        <p class="tiny">PhoneHome is proprietary software. A host license lets you run one Mothership. It is not a license to the source.</p>
+        <p class="tiny">PhoneHome is proprietary software. Running a Mothership is free; that is not a license to the source.</p>
         <p class="tiny">Apple, iPhone, iPad, Face ID, and TestFlight are trademarks of Apple Inc. Grandstream and HT801 are trademarks of Grandstream Networks, Inc.; adapter images show Grandstream hardware for identification only. Other product names are trademarks of their respective owners. PhoneHome isn’t affiliated with or endorsed by them —
           <a href="${storefrontPageUrl("terms.html")}#trademarks" target="_blank" rel="noopener noreferrer">details</a>.</p>
       </footer>
@@ -22615,131 +22252,9 @@ ${
   bindParentSearch();
   bindDetailsOpenScroll(document.getElementById("app-page") || document);
   bindParentTitlePicker();
-  if (
-    state.mothership?.is_operator &&
-    state.hostLicense?.instanceId &&
-    !state.hostLicense?.referralCode
-  ) {
-    void refreshHostReferralCode().then(() => {
-      if (state.hostLicense?.referralCode && state.screen === "parent") render();
-    });
-  }
   document.getElementById("open-mothership-admin")?.addEventListener("click", () => {
     state.screen = "mothership-admin";
     render();
-  });
-  document.getElementById("copy-host-license-instance")?.addEventListener("click", async () => {
-    const text = String(state.hostLicense?.instanceId || "").trim();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setFlash("Instance id copied", "ok");
-    } catch {
-      setFlash("Could not copy", "warn");
-    }
-  });
-  document.getElementById("copy-host-referral-code")?.addEventListener("click", async () => {
-    const text = String(state.hostLicense?.referralCode || "").trim();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setFlash("Referral code copied", "ok");
-    } catch {
-      setFlash("Could not copy", "warn");
-    }
-  });
-  document.getElementById("copy-host-referral-link")?.addEventListener("click", async () => {
-    const code = String(state.hostLicense?.referralCode || "").trim();
-    if (!code) return;
-    const link = `https://phonehome.pages.dev/buy.html?ref=${encodeURIComponent(code)}&promo=OWNMS5&source=spinoff`;
-    try {
-      await navigator.clipboard.writeText(link);
-      setFlash("Share link copied", "ok");
-    } catch {
-      setFlash("Could not copy", "warn");
-    }
-  });
-  document.getElementById("host-license-activate")?.addEventListener("click", async () => {
-    const blob = String(document.getElementById("host-license-blob")?.value || "").trim();
-    const statusEl = document.getElementById("host-license-activate-status");
-    if (!blob) {
-      if (statusEl) statusEl.textContent = "Paste a license key first.";
-      return;
-    }
-    if (statusEl) statusEl.textContent = "Activating…";
-    try {
-      const res = await fetch("/api/license/activate", {
-        method: "POST",
-        headers: sessionAuthHeaders({ "content-type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify({ license: blob }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (statusEl) statusEl.textContent = data.error || "Activation failed";
-        setFlash(data.error || "License activation failed", "warn");
-        return;
-      }
-      state.hostLicense = data;
-      if (statusEl) statusEl.textContent = "License active.";
-      setFlash("Host license activated", "ok");
-      render();
-    } catch {
-      if (statusEl) statusEl.textContent = "Network error — try again.";
-      setFlash("Could not reach mothership", "warn");
-    }
-  });
-  document.getElementById("host-license-check-renewal")?.addEventListener("click", async () => {
-    const statusEl = document.getElementById("host-license-action-status");
-    if (statusEl) statusEl.textContent = "Checking for a renewed license…";
-    try {
-      const res = await fetch("/api/license/check-renewal", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: sessionAuthHeaders(),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Check failed");
-      if (data.status?.state) state.hostLicense = { ...state.hostLicense, ...data.status };
-      if (data.changed) {
-        // render() replaces the panel, so confirm with a flash that survives it.
-        setFlash("Renewed license installed.", "ok");
-        render();
-        return;
-      }
-      if (statusEl) {
-        statusEl.textContent =
-          data.error || "No newer license yet — renewals appear here after the yearly charge goes through.";
-      }
-    } catch (e) {
-      if (statusEl) statusEl.textContent = (e && e.message) || "Could not check right now.";
-    }
-  });
-  document.getElementById("host-license-billing")?.addEventListener("click", async () => {
-    const statusEl = document.getElementById("host-license-action-status");
-    if (statusEl) statusEl.textContent = "Opening billing…";
-    try {
-      const res = await fetch("/api/license/billing-portal", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: sessionAuthHeaders(),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !/^https:\/\//i.test(String(data.url || ""))) throw new Error(data.error || "Billing page unavailable");
-      const url = String(data.url);
-      // Popups opened after a network round trip are often blocked, so always leave a tappable link.
-      if (statusEl) {
-        statusEl.innerHTML = `<a href="${escAttr(url)}" target="_blank" rel="noopener">Open Stripe billing page</a>`;
-      }
-      const kit = nativePlugin();
-      if (typeof kit?.openInAppBrowser === "function") {
-        await Promise.resolve(kit.openInAppBrowser({ url })).catch(() => undefined);
-      } else {
-        window.open(url, "_blank", "noopener");
-      }
-    } catch (e) {
-      if (statusEl) statusEl.textContent = (e && e.message) || "Billing page unavailable right now.";
-    }
   });
   bindMigrateWizard();
   document.getElementById("peer-invite-btn")?.addEventListener("click", async () => {
