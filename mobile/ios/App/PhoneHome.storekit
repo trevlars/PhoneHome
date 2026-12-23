@@ -1,0 +1,83 @@
+{
+  "identifier" : "5F1C0D2A",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "5.0",
+      "familyShareable" : false,
+      "internalID" : "7A3B9C01",
+      "localizations" : [
+        {
+          "description" : "PhoneHome rings when the app is closed, on your devices.",
+          "displayName" : "PhoneHome for You",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "app.phonehome.ios.plus.personal",
+      "referenceName" : "PhoneHome Plus Personal",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "10.0",
+      "familyShareable" : true,
+      "internalID" : "7A3B9C02",
+      "localizations" : [
+        {
+          "description" : "PhoneHome rings when the app is closed, shared with your family.",
+          "displayName" : "PhoneHome for Your Family",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "app.phonehome.ios.plus.family",
+      "referenceName" : "PhoneHome Plus Family",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "5.0",
+      "familyShareable" : true,
+      "internalID" : "7A3B9C03",
+      "localizations" : [
+        {
+          "description" : "Share PhoneHome with your family.",
+          "displayName" : "Upgrade to Family",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "app.phonehome.ios.plus.upgrade",
+      "referenceName" : "PhoneHome Plus Upgrade to Family",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "0.0",
+      "familyShareable" : false,
+      "internalID" : "7A3B9C04",
+      "localizations" : [
+        {
+          "description" : "Ringing when the app is closed, free for 30 days.",
+          "displayName" : "30-day Trial",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "app.phonehome.ios.plus.trial30",
+      "referenceName" : "30-day Trial",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+
+    ]
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

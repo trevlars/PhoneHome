@@ -15,6 +15,10 @@ import Intents
     private let controller = CXCallController()
     private var provider: CXProvider!
     private var registry: PKPushRegistry?
+    /// Ringing when the app is closed needs the PhoneHome unlock, the 30-day trial, or an
+    /// install from before the unlock existed (PhoneHomePlus). Without it the app does not
+    /// register for VoIP pushes, so the hub falls back to a plain alert notification.
+    private var plusAllowsPushKit = true
     private var activeUuid: UUID?
     private var activeCallId: String?
     /// Remote handle from the active CallKit call (line id for Recents redial).
@@ -98,9 +102,30 @@ import Intents
         // Don't set iconTemplateImageData from SF Symbols — wrong format can upset CallKit.
         provider = CXProvider(configuration: config)
         provider.setDelegate(self, queue: nil)
+        // Every version before the unlock set this flag here, so its presence marks an
+        // existing install. Read it before setting it again.
+        let existingInstall = UserDefaults.standard.object(forKey: Self.callKitFlagKey) != nil
+        plusAllowsPushKit = PhoneHomePlus.shared.cachedRingsWhenClosed(existingInstall: existingInstall)
         // Arm PushKit as early as AppDelegate touches `.shared` — before WebView/JS.
         UserDefaults.standard.set(true, forKey: Self.callKitFlagKey)
         startPushKit()
+        PhoneHomePlus.shared.onChange = { [weak self] status in
+            self?.applyPlus(status)
+        }
+        PhoneHomePlus.shared.start()
+    }
+
+    /// The unlock, trial or grandfathering changed. Arm or drop PushKit to match, and have
+    /// the WebView clear this phone's VoIP token on the hub when ringing is no longer allowed.
+    private func applyPlus(_ status: PhoneHomePlus.Status) {
+        plusAllowsPushKit = status.ringsWhenClosed
+        emit("plusStatus", data: status.dictionary(), retain: true)
+        if status.ringsWhenClosed {
+            startPushKit()
+        } else {
+            stopPushKit()
+            emit("voipTokenInvalid", data: [:], retain: false)
+        }
     }
 
     public func attach(plugin: CAPPlugin) {
@@ -286,6 +311,10 @@ import Intents
     public func startPushKit() {
         guard isCallKitEnabled() else {
             print("[PhoneHomeCallKit] skip PushKit — CallKit disabled")
+            return
+        }
+        guard plusAllowsPushKit else {
+            print("[PhoneHomeCallKit] skip PushKit — ringing when closed needs the unlock or the trial")
             return
         }
         if registry != nil { return }
