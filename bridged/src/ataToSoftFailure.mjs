@@ -15,6 +15,31 @@ export function isNoAnswerFailure(errText) {
   return /No answer from (ATA|softphone)/i.test(String(errText || ""));
 }
 
+const NO_ANSWER_REASONS = new Set(["no-answer", "declined"]);
+
+/**
+ * The app's call.hangup that arrives before it answered. The hub turns every callee hangup
+ * while ringing into a no-answer (reason "no-answer"; with the v1 call lifecycle also
+ * terminalReason "no-answer" and terminalOutcome "missed"): the person declined, or the app
+ * gave up. That is an unanswered call, so it takes the voicemail path like the ring running
+ * out. As a bare "remote hangup" it got the failure prompt: the handset was answered with
+ * "your call cannot be completed as dialed".
+ */
+export function isNoAnswerHangup(msg) {
+  if (msg?.type !== "call.hangup") return false;
+  const said = (value) => String(value ?? "").trim().toLowerCase();
+  return (
+    NO_ANSWER_REASONS.has(said(msg.reason)) ||
+    NO_ANSWER_REASONS.has(said(msg.terminalReason)) ||
+    said(msg.terminalOutcome) === "missed"
+  );
+}
+
+/** What the app leg rejects with when the app hangs up before answering. */
+export function hangupBeforeAnswerError(msg) {
+  return new Error(isNoAnswerHangup(msg) ? SOFTPHONE_NO_ANSWER : "remote hangup");
+}
+
 /**
  * `err` is what the app leg rejected with (a call.rejected carries `body`).
  * `hasLines`: both line ids are known, which the voicemail deposit needs.

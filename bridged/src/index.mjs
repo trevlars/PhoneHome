@@ -46,7 +46,11 @@ import {
 import { originateFxsPeerWaitPickup, ringWithRetry } from "./fxsOriginate.mjs";
 import { watchAriLink } from "./ariLink.mjs";
 import { sweepOrphanedExternalMedia } from "./orphanSweep.mjs";
-import { SOFTPHONE_NO_ANSWER, ataToSoftFailurePath } from "./ataToSoftFailure.mjs";
+import {
+  SOFTPHONE_NO_ANSWER,
+  ataToSoftFailurePath,
+  hangupBeforeAnswerError,
+} from "./ataToSoftFailure.mjs";
 import {
   handsetPromptEnabled,
   handsetPromptFrames,
@@ -1393,7 +1397,11 @@ async function startWebRtcLeg(session, resolved) {
             clearTimeout(t);
             ws.off("message", onMsg);
             session._webrtcMsgHandler = null;
-            reject(new Error("remote hangup"));
+            // A Decline is the hub's no-answer: voicemail, like the ring running out.
+            console.log(
+              `[bridged] app hung up before answering call=${session.callId || msg.callId || "?"} reason=${String(msg.terminalReason || msg.reason || "-").slice(0, 40)}`
+            );
+            reject(hangupBeforeAnswerError(msg));
             return;
           }
           // Already connected — must tear down FXS (was a no-op before → silent handset).
