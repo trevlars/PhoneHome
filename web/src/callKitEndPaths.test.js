@@ -222,3 +222,42 @@ test("native connected media drives active call chrome without status regression
     /state\.call\?\.callId === msg\.callId && state\.call\.status !== "active"[\s\S]*?status: "connecting"/
   );
 });
+
+/** Body of one Swift func, up to the next func/MARK at the same indent. */
+function swiftFunc(source, signature) {
+  const start = source.indexOf(signature);
+  assert.notEqual(start, -1, `missing ${signature}`);
+  const rest = source.slice(start + signature.length);
+  const next = rest.search(/\n    (?:(?:public |private |@objc |@discardableResult\n    )*func |\/\/ MARK: )/);
+  return source.slice(start, next === -1 ? undefined : start + signature.length + next);
+}
+
+test("a call that already ended here is never reported to CallKit again", () => {
+  const report = swiftFunc(callKitSource, "public func reportIncoming(");
+  const refuse = report.indexOf("if endedCallIds.contains(callId)");
+  assert.ok(refuse >= 0, "reportIncoming must refuse calls that already ended");
+  // Before any call state is touched and before CallKit hears of it.
+  for (const later of ["endNativeMedia()", "endState.prepareForNewCall(uuid)", "activeUuid = uuid", "provider.reportNewIncomingCall("]) {
+    assert.ok(report.indexOf(later) > refuse, `${later} must come after the ended-call refusal`);
+  }
+
+  const teardown = swiftFunc(callKitSource, "private func finishImmediateTeardown(");
+  assert.match(
+    teardown,
+    /if let callId = snapshot\.callId, uuidFor\(callId: callId\) == snapshot\.callUUID \{\s*endedCallIds\.remember\(callId\)/
+  );
+  assert.match(swiftFunc(callKitSource, "public func providerDidReset("), /endedCallIds\.remember\(activeCallId\)/);
+
+  // A VoIP push that lost the race with the Decline still reaches CallKit (PushKit rule),
+  // is ended at once, and never becomes a ringing call or a JS incomingPush.
+  const push = swiftFunc(callKitSource, "public func pushRegistry(\n        _ registry: PKPushRegistry,\n        didReceiveIncomingPushWith");
+  const pushGuard = push.indexOf("if endedCallIds.contains(callId)");
+  assert.ok(pushGuard >= 0 && pushGuard < push.indexOf("reportIncoming("));
+  assert.match(push.slice(pushGuard), /^if endedCallIds\.contains\(callId\) \{\s*reportAlreadyEndedCall\([\s\S]*?completion: completion\s*\)\s*return/);
+  const ended = swiftFunc(callKitSource, "private func reportAlreadyEndedCall(");
+  assert.match(
+    ended,
+    /provider\.reportNewIncomingCall\(with: uuid, update: update\)[\s\S]*?reportCall\(with: uuid, endedAt: Date\(\), reason: \.remoteEnded\)[\s\S]*?completion\(\)/
+  );
+  assert.doesNotMatch(ended, /emit\(|kickWebView|activeUuid =|reportedCallIds\.insert/);
+});

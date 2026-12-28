@@ -62,6 +62,8 @@ import Intents
     /// session for this state, while remote hold keeps it active for native MOH.
     private var localHeld = false
     private let endState = PhoneHomeCallEndState()
+    /// Calls that already ended here. A late VoIP push or offer for one must never ring again.
+    private let endedCallIds = PhoneHomeEndedCallIds()
     private var holdTransactionUuid: UUID?
     private var deferredEndUuid: UUID?
     private var endTransactionsInFlight = Set<UUID>()
@@ -401,6 +403,18 @@ import Intents
             completion?(nil)
             return
         }
+        // Declined or ended here already: an offer or push that lost the race with the
+        // Decline. Ringing for it again rang until the app was force-quit (Dec 27-28),
+        // because the hub had finished the call. Refuse before touching any call state.
+        if endedCallIds.contains(callId) {
+            print("[PhoneHomeCallKit] not reporting callId=\(callId) — it already ended here")
+            completion?(NSError(
+                domain: "PhoneHomeCallKit",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Call already ended"]
+            ))
+            return
+        }
         endNativeMedia()
         reportedCallIds.insert(callId)
         let uuid = uuidFor(callId: callId)
@@ -541,6 +555,10 @@ import Intents
         nativeKickRequested: Bool,
         remoteConnectionState: String? = nil
     ) {
+        // activeCallId is one slot: only trust it for the UUID that callId hashes to.
+        if let callId = snapshot.callId, uuidFor(callId: callId) == snapshot.callUUID {
+            endedCallIds.remember(callId)
+        }
         callAnswered = false
         activeConnectedAt = nil
         audioSessionActive = false
@@ -1228,6 +1246,7 @@ import Intents
     // MARK: - CXProviderDelegate
 
     public func providerDidReset(_ provider: CXProvider) {
+        endedCallIds.remember(activeCallId)
         activeUuid = nil
         activeCallId = nil
         activeHandle = nil
@@ -1643,6 +1662,17 @@ import Intents
         // Line ids (no SDP) so JS can send call.accepted before pending offer lands.
         let fromLineId = (root["fromLineId"] as? String) ?? handle
         let toLineId = (root["toLineId"] as? String) ?? ""
+        // The push lost the race with the Decline (the hub's call.offer over the socket rang
+        // first). PushKit still needs a CallKit report, so report and end it at once.
+        if endedCallIds.contains(callId) {
+            reportAlreadyEndedCall(
+                callId: callId,
+                handle: handle,
+                callerName: callerName,
+                completion: completion
+            )
+            return
+        }
         // Stale VoIP after the toggle is off: still report (Apple requirement), then end.
         if !isCallKitEnabled() {
             print("[PhoneHomeCallKit] unexpected VoIP while CallKit off — report+end")
@@ -1681,6 +1711,35 @@ import Intents
             if !toLineId.isEmpty { pushData["toLineId"] = toLineId }
             self.emit("incomingPush", data: pushData, retain: true)
             completion()
+        }
+    }
+
+    /// VoIP push for a call that already ended here. Every VoIP push must reach CallKit, so
+    /// report the call's own UUID: CallKit refuses it while it still knows the ended call
+    /// (callUUIDAlreadyExists), and a call it accepts is ended at once. No call state, JS
+    /// event or hangup changes: the call is over on this phone and on the hub.
+    private func reportAlreadyEndedCall(
+        callId: String,
+        handle: String,
+        callerName: String,
+        completion: @escaping () -> Void
+    ) {
+        let uuid = uuidFor(callId: callId)
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: handle)
+        update.localizedCallerName = callerName
+        update.hasVideo = false
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            DispatchQueue.main.async {
+                if error == nil {
+                    self?.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+                }
+                print(
+                    "[PhoneHomeCallKit] VoIP push for ended callId=\(callId) " +
+                    (error == nil ? "reported and ended" : "refused by CallKit")
+                )
+                completion()
+            }
         }
     }
 
