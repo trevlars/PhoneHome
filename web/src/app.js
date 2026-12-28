@@ -21,7 +21,7 @@ import {
   lineHasAtaSaved,
 } from "./analogSetup.js";
 import { waitForUsableCandidates } from "./callOffer.js";
-import { createEndedCalls, isStaleNativeRing } from "./endedCalls.js";
+import { createEndedCalls, isEndForOtherCall, isStaleNativeRing } from "./endedCalls.js";
 import {
   ADMIN_PARENT_SLOT,
   SECONDARY_PARENT_SLOT,
@@ -2410,7 +2410,7 @@ function onAnsweredElsewhere(msg) {
   if (state.call) {
     endCallUi("Answered on another device");
   } else {
-    releaseNativeCallAudio();
+    releaseNativeCallAudio(callId);
     resetCallKitGate();
   }
   render();
@@ -2426,9 +2426,16 @@ async function handleSignal(msg) {
     // Over on the hub (caller hung up, ring timeout): a late offer for it must not ring.
     endedCalls.remember(msg.callId);
     if (state.group) return;
+    // A hangup for another call (a stale ring next to this one, a buffered hangup for an
+    // earlier call) never ends the call that is up; stop that call's own ring if it rings.
+    if (isEndForOtherCall(msg.callId, currentCallId())) {
+      console.info("[signal] hangup for another call", msg.callId, "current", currentCallId());
+      void endStaleNativeRing(String(msg.callId), "hub-hangup");
+      return;
+    }
     // Already cleaned up locally (e.g. ring timeout → leave-message).
     if (!state.call) {
-      releaseNativeCallAudio();
+      releaseNativeCallAudio(msg.callId);
       resetCallKitGate();
       return;
     }
@@ -2514,6 +2521,8 @@ async function handleSignal(msg) {
   } else if (msg.type === "call.rejected") {
     if (state.group) return;
     if (!state.call) return;
+    // A rejection for an earlier call must not end this one.
+    if (isEndForOtherCall(msg.callId, state.call.callId)) return;
     const toLineId = state.call.toLineId;
     const reason = msg.reason || "Call could not connect";
     const blocked =
@@ -6706,10 +6715,13 @@ function hangup(opts = {}) {
   endCallUi(undefined, { skipNativeEnd: true });
 }
 
-function releaseNativeCallAudio() {
+/** End the system call for `endCallId` (default: the call this page is on), never another. */
+function releaseNativeCallAudio(endCallId) {
   const kit = nativeCallKit();
   if (!kit || !isNativePhoneShell() || !callKitEnabled()) return;
-  const callId = String(state.call?.callId || state.pendingNativeCallId || "").trim();
+  const callId = String(
+    endCallId || state.call?.callId || state.pendingNativeCallId || ""
+  ).trim();
   if (callId && requestedNativeEndCallIds.has(callId)) return;
   if (callId) requestedNativeEndCallIds.add(callId);
   try {
@@ -26298,6 +26310,49 @@ async function endStaleNativeRing(callId, reason = "stale") {
   }
 }
 
+/**
+ * Hub id of the call this page is on: the call's own id (an outbound call has none until
+ * the hub names it), or the call a VoIP push announced when no call is up yet.
+ */
+function currentCallId() {
+  if (state.call) return String(state.call.callId || "").trim();
+  return String(state.pendingNativeCallId || "").trim();
+}
+
+/**
+ * A native End/Decline for a call other than the one this page is on: a stale ring that
+ * stood next to the live call. Tell the hub about that call alone, from its own ids (never
+ * the live call's), and leave the live call and the CallKit gate as they are. A stale ring
+ * is over on the hub already, so with the socket down the hangup is dropped, not queued
+ * where it could replace the live call's pending End.
+ */
+function endOtherCall(raw = {}, source = "native") {
+  const callId = String(raw?.callId || "").trim();
+  if (!callId) return false;
+  endedCalls.remember(callId);
+  console.info("[ios] end for another call", callId, source, "current", currentCallId() || "(none)");
+  if (sentCallKitHangupIds.has(callId)) return true;
+  if (!state.ws || state.ws.readyState !== 1 || state.wsReplaced) return false;
+  const payload = {
+    type: "call.hangup",
+    contractVersion: CALL_LIFECYCLE_CONTRACT_VERSION,
+    callId,
+  };
+  const fromLineId = String(raw?.fromLineId || "").trim();
+  const toLineId = String(raw?.toLineId || "").trim();
+  const reason = String(raw?.reason || "").trim();
+  if (fromLineId) payload.fromLineId = fromLineId;
+  if (toLineId) payload.toLineId = toLineId;
+  if (reason) payload.reason = reason;
+  try {
+    state.ws.send(JSON.stringify(payload));
+    rememberCallKitHangup(callId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Deduped late force — never force gum before ~2.5s (early setActive silence). */
 let callKitForceAudioTimer = null;
 
@@ -27192,6 +27247,11 @@ async function bootIosCallKit() {
         if (handle) dialFromCallKitHandle(handle, "native-kick");
       };
       window.__phoneHomeCallKitHangup = (payload = {}) => {
+        // End/Decline of another CallKit call than the one up: its own hangup only.
+        if (isEndForOtherCall(payload?.callId, currentCallId())) {
+          endOtherCall(payload, "native-kick");
+          return;
+        }
         const callId = String(
           payload?.callId || state.call?.callId || state.pendingNativeCallId || ""
         ).trim();
@@ -27235,6 +27295,17 @@ async function bootIosCallKit() {
           });
         } else resetCallKitGate();
         callKitGate.hangupSent = signalSent;
+      };
+      // Native builds that end each CallKit call as itself report a stray ring's end here,
+      // never through __phoneHomeCallKitHangup, so it can't touch the live call.
+      window.__phoneHomeCallKitStrayHangup = (payload = {}) => {
+        const strayId = String(payload?.callId || "").trim();
+        if (strayId && strayId === currentCallId()) {
+          // This page was on that call (its offer came before the push of the newer call).
+          window.__phoneHomeCallKitHangup(payload);
+          return;
+        }
+        endOtherCall(payload, "native-stray");
       };
       window.__phoneHomeCallKitHeld = (payload = {}) => {
         applyNativeLocalHold(payload, "native-kick");
@@ -27352,6 +27423,28 @@ async function bootIosCallKit() {
     });
     await kit.addListener("callEnded", (ev) => {
       if (!callKitEnabled() && !callKitGate.systemRinging && !callKitGate.answered) return;
+      // Another CallKit call than the one up ended (a stale ring next to the live call):
+      // its own hangup only, never the live call's UI, gate or hangup.
+      if (isEndForOtherCall(ev?.callId, currentCallId())) {
+        endOtherCall(ev, "callEnded");
+        void syncIosAppBadge();
+        return;
+      }
+      onNativeCallEnded(ev);
+    });
+    // Native builds that end each CallKit call as itself report a stray ring's end here.
+    await kit.addListener("strayCallEnded", (ev) => {
+      const strayId = String(ev?.callId || "").trim();
+      if (strayId && strayId === currentCallId()) {
+        // This page was on that call (its offer came before the push of the newer call).
+        onNativeCallEnded(ev);
+        return;
+      }
+      endOtherCall(ev, "strayCallEnded");
+      void syncIosAppBadge();
+    });
+    /** Native End/Decline/reset of the call this page is on, or of no call it knows. */
+    function onNativeCallEnded(ev) {
       const nativeReason = String(ev?.reason || "").trim();
       const wasMissed =
         nativeReason === "no-answer" ||
@@ -27378,7 +27471,7 @@ async function bootIosCallKit() {
       } else {
         void syncIosAppBadge();
       }
-    });
+    }
     await kit.addListener("nativeRemoteEnded", (ev) => {
       const endedCallId = String(ev?.callId || "").trim();
       endedCalls.remember(endedCallId);
