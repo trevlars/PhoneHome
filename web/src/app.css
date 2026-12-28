@@ -17803,6 +17803,10 @@ html[data-theme="tunes2000s"] .splash-setup li {
   color: #14181e;
   border: 1px solid rgba(60, 70, 85, 0.35);
 }
+html[data-theme="tunes2000s"] .parent-jump a.is-on,
+html[data-theme="tunes2000s"].capacitor-native .parent-jump a.is-on {
+  background: #2a5fb8;
+}
 
 /* ── Xenon ────────────────────────────────────────────────────────────────── */
 html[data-theme="xenon2000s"] {
@@ -23776,6 +23780,34 @@ html.capacitor-native .parent-jump a.is-on:active {
   background: var(--bg0);
 }
 
+/* The dock is shorter than the 88px reserved above, so the rest of Parent (its legal
+   footer) showed through between this panel and the dock. Run the panel to the bottom of
+   the screen under the dock (z-index 15) and pad its content clear of it instead. */
+#app-page.parent-cat-filtered .parent-section.is-open {
+  bottom: 0;
+  padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+}
+
+/* A chip opens one section with the whole screen to itself: show every theme instead
+   of a three-row scroll box inside the scrolling panel. */
+#app-page.parent-cat-filtered #parent-themes .theme-grid {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  padding-bottom: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* Every theme, Modern too: a Beta badge inside a category chip kept the accent color,
+   so on the selected chip it was accent on accent (gold on gold, 1:1). Match the chip. */
+html .parent-jump a .badge.beta,
+html[data-theme] .parent-jump a .badge.beta {
+  color: inherit;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
 /* ── Theme readability layer (Dec 2026 audit) ───────────────────────────────
  * Themes are part of the paid unlock, so every one has to stay readable.
  * scripts/theme-audit.mjs renders each theme on 32 screens and measures text
@@ -23986,6 +24018,13 @@ html.phone-home[data-theme]:not([data-theme="modern"]) .home-brand-lockup .mark.
 }
 html[data-theme]:not([data-theme="modern"]) .parent-legal .parent-legal-brand > span {
   color: var(--panel-accent, var(--accent));
+}
+
+/* Parent's category chips pin the chosen section over the page and paint it with the
+   page color. Its contents are styled for the theme's panel (dark ink on 90s Tech's
+   light lavender), so on a dark page the header and notes went dark on dark. */
+html[data-theme]:not([data-theme="modern"]) #app-page.parent-cat-filtered .parent-section.is-open {
+  background: var(--cat-panel-bg, var(--panel-solid));
 }
 
 /* Every theme, Modern too: Home's status chip ("Quiet Time on — VIP still ring")
@@ -24293,6 +24332,10 @@ html[data-theme="cartoon2000s"] {
 html[data-theme="cartoon2000s"] .speed-grid .speed-slot .speed-face .speed-initials {
   text-shadow: 1px 1px 0 #1a1a2e, -1px 1px 0 #1a1a2e, 1px -1px 0 #1a1a2e, -1px -1px 0 #1a1a2e;
 }
+html[data-theme="cartoon2000s"] .parent-jump a.is-on,
+html[data-theme="cartoon2000s"].capacitor-native .parent-jump a.is-on {
+  background: #026cdb;
+}
 
 /* ── Millennial ── */
 html[data-theme="millennialGray"] {
@@ -24533,6 +24576,7 @@ html[data-theme="dad80s"] {
   --ghost-danger: #8a2a3a;
   --wm-phone: #fff;
   --wm-home: #f5efe4;
+  --cat-panel-bg: var(--dad-cream);
 }
 html[data-theme="dad80s"] :is(.topbar .who, .home-brand .who, .parent-group-label, .mark:not(.wordmark), h1.gp-settings-title),
 html[data-theme="dad80s"] :is(.lede, .lede.tight, h1):not(.sheet *) {
@@ -24868,6 +24912,10 @@ html.phone-home[data-theme="backrooms"] .home-brand .who {
   color: #2a2210;
   text-shadow: none;
 }
+html[data-theme="backrooms"] .parent-jump a.is-on,
+html[data-theme="backrooms"].capacitor-native .parent-jump a.is-on {
+  background: #6b5a2e;
+}
 
 /* ── Coaster ── grass green page: black text; deeper green buttons. */
 html[data-theme="coaster"] {
@@ -24898,6 +24946,7 @@ html[data-theme="coaster"] {
   --wm-home: #ffe040;
   --wm-phone-home: #000;
   --wm-home-home: #000080;
+  --cat-panel-bg: var(--co-beige);
 }
 html[data-theme="coaster"] :is(.parent-pill.is-on, .parent-pill.is-off, .parent-pill.is-quiet) {
   background: #1e5a14;
