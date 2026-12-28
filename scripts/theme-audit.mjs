@@ -561,6 +561,16 @@ async function openSection(page, secId) {
   await settle(page, 400);
 }
 
+/** Parent's category chips: one section pinned over the page (how the app is mostly used). */
+async function openCategory(page, secId) {
+  await nav(page, "controls");
+  const chip = await page.$(`.parent-jump a[href="#${secId}"]`);
+  if (!chip) throw new Error(`no category chip for #${secId}`);
+  await chip.scrollIntoViewIfNeeded();
+  await chip.click();
+  await settle(page, 700);
+}
+
 async function fakeCall(page, status) {
   await page.evaluate((status) => {
     const a = window.__phAudit;
@@ -614,6 +624,11 @@ const PARENT_SCREENS = [
   { id: "parent-hours", run: (p) => openSection(p, "parent-hours") },
   { id: "parent-line", run: (p) => openSection(p, "parent-line") },
   { id: "parent-account", run: (p) => openSection(p, "parent-account") },
+  { id: "chip-themes", run: (p) => openCategory(p, "parent-themes") },
+  { id: "chip-kids", run: (p) => openCategory(p, "parent-kids") },
+  { id: "chip-ata", run: (p) => openCategory(p, "parent-ata") },
+  { id: "chip-a11y", run: (p) => openCategory(p, "parent-a11y") },
+  { id: "chip-people", run: (p) => openCategory(p, "parent-people") },
   { id: "parent-people", run: (p) => openSection(p, "parent-people") },
   { id: "parent-grandparents", run: (p) => openSection(p, "parent-grandparents") },
   { id: "parent-pin", run: (p) => openSection(p, "parent-pin") },
@@ -765,6 +780,10 @@ async function runGroup(browser, base, { theme, session, screens, label }) {
             a.paintCallLayer();
           }
           document.querySelectorAll(".pin-modal, .pin-modal-backdrop, .modal-backdrop").forEach((m) => m.remove());
+          if (a.state.parentCatFilter) {
+            a.state.parentCatFilter = "";
+            a.render();
+          }
           if (a.state.user && a.state.screen && a.state.screen !== "home") {
             a.state.screen = "home";
             a.render();
