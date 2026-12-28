@@ -46,6 +46,7 @@ import {
 import { originateFxsPeerWaitPickup, ringWithRetry } from "./fxsOriginate.mjs";
 import { watchAriLink } from "./ariLink.mjs";
 import { sweepOrphanedExternalMedia } from "./orphanSweep.mjs";
+import { SOFTPHONE_NO_ANSWER, ataToSoftFailurePath } from "./ataToSoftFailure.mjs";
 import {
   handsetPromptEnabled,
   handsetPromptFrames,
@@ -1428,7 +1429,7 @@ async function startWebRtcLeg(session, resolved) {
         ws.off("message", onMsg);
       } catch {}
       session._webrtcMsgHandler = null;
-      reject(new Error("No answer from softphone"));
+      reject(new Error(SOFTPHONE_NO_ANSWER));
     }, RING_TIMEOUT_MS);
     ws.on("message", onMsg);
     session._webrtcMsgHandler = onMsg;
@@ -3519,24 +3520,11 @@ async function onStasisStart(client, event, channel) {
     );
   } catch (e) {
     console.error(`[bridged] call failed:`, e.message || e);
-    const body = e.body || { reason: e.message };
-    const errText = String(body.reason || e.message || "");
-    const noAnswer = /No answer from (ATA|softphone)/i.test(errText);
-    const offlineAta = /Allocation failed|invalid URI|not registered|unreachable|offline/i.test(
-      errText
-    );
-    const offlineSoft =
-      body.voice === "offline" ||
-      /isn.?t reachable|not reachable|open PhoneHome|landline is offline|Analog phone didn/i.test(
-        errText
-      );
-    const policy =
-      body.voice ||
-      /quiet|pause|timeout|Bedtime|School|talk time|not available|approved|busy|another call/i.test(
-        errText
-      );
+    const { path: failurePath, body } = ataToSoftFailurePath(e, {
+      hasLines: Boolean(session.fromLineId && session.toLineId),
+    });
     try {
-      if (noAnswer && session.fromLineId && session.toLineId) {
+      if (failurePath === "voicemail") {
         // Stop ringing the far leg before depositing.
         try {
           await session.destChannel?.hangup();
@@ -3547,8 +3535,8 @@ async function onStasisStart(client, event, channel) {
           toLineId: session.toLineId,
           toLabel: resolved?.toLabel || "them",
         });
-      } else if (policy || offlineSoft) await playUnavailablePrompt(channel, body);
-      else if (offlineAta) {
+      } else if (failurePath === "unavailable") await playUnavailablePrompt(channel, body);
+      else if (failurePath === "offline-ata") {
         await channel.answer();
         await sayIvrText(
           channel,
