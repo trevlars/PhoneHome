@@ -21,6 +21,7 @@ import {
   lineHasAtaSaved,
 } from "./analogSetup.js";
 import { waitForUsableCandidates } from "./callOffer.js";
+import { createEndedCalls, isStaleNativeRing } from "./endedCalls.js";
 import {
   ADMIN_PARENT_SLOT,
   SECONDARY_PARENT_SLOT,
@@ -2385,6 +2386,12 @@ function waitForWsOpen(ms = 2500) {
 const answeredElsewhereCallIds = new Set();
 
 /**
+ * Calls that already ended on this device. A late offer or VoIP push for one of them must
+ * never ring again: the hub has already logged it, so nothing would ever end that ring.
+ */
+const endedCalls = createEndedCalls();
+
+/**
  * Safari and the CallKit app on one iPhone both ring. iOS gives the CallKit
  * ring phone-call priority, so Safari's answer had no mic or speaker until the
  * app stopped ringing (call_vK_c7hvorV). Stop locally; the call stays up.
@@ -2393,6 +2400,7 @@ function onAnsweredElsewhere(msg) {
   const callId = String(msg?.callId || "").trim();
   if (!callId || state.group) return;
   answeredElsewhereCallIds.add(callId);
+  endedCalls.remember(callId);
   rememberCallKitHangup(callId);
   if (pendingCallKitEndSignal?.callId === callId) pendingCallKitEndSignal = null;
   const localId = String(state.call?.callId || state.pendingNativeCallId || "").trim();
@@ -2415,6 +2423,8 @@ async function handleSignal(msg) {
   else if (msg.type === "call.ice") await addRemoteIce(msg.candidate);
   else if (msg.type === "call.answered-elsewhere") onAnsweredElsewhere(msg);
   else if (msg.type === "call.hangup") {
+    // Over on the hub (caller hung up, ring timeout): a late offer for it must not ring.
+    endedCalls.remember(msg.callId);
     if (state.group) return;
     // Already cleaned up locally (e.g. ring timeout → leave-message).
     if (!state.call) {
@@ -5464,6 +5474,15 @@ async function placeCall(toLineId) {
 }
 
 async function onIncomingOffer(msg) {
+  // Declined, hung up, or ended by the hub already. The hub re-sends a ringing call's offer
+  // (repush, socket hello) until the Decline reaches it, so this offer can land after the
+  // Decline. Taking it as a new call reported it to CallKit again, and that ring never
+  // ended: the hub had already logged the call (Dec 27-28 on Trevor's phone).
+  if (msg?.callId && endedCalls.has(msg.callId)) {
+    console.info("[signal] ignoring offer for a call that already ended here", msg.callId);
+    void endStaleNativeRing(String(msg.callId), "late-offer");
+    return;
+  }
   // Pending-offer repush / WS remount can deliver the same offer repeatedly.
   // Do not reset status or re-enter accept once this call is negotiating.
   if (
@@ -6702,6 +6721,7 @@ function endCallUi(flash, opts = {}) {
   if (state.endingCall) return;
   state.endingCall = true;
   try {
+  endedCalls.remember(state.call?.callId);
   if (!opts.skipNativeEnd) releaseNativeCallAudio();
   resetCallKitGate();
   stopRing();
@@ -26226,6 +26246,7 @@ function rememberCallKitHangup(callId) {
 function sendCallKitHangup(raw = {}) {
   const payload = normalizeCallKitHangup(raw);
   if (!payload.callId) return false;
+  endedCalls.remember(payload.callId);
   if (sentCallKitHangupIds.has(payload.callId)) return true;
   if (state.ws && state.ws.readyState === 1 && !state.wsReplaced) {
     try {
@@ -26247,6 +26268,34 @@ function sendCallKitHangup(raw = {}) {
 function flushPendingCallKitEndSignal() {
   if (!pendingCallKitEndSignal) return false;
   return sendCallKitHangup(pendingCallKitEndSignal);
+}
+
+/**
+ * Stop the system ringing for a call that already ended here. App builds through 1.0.2
+ * report a VoIP push that lands after the Decline to CallKit again, and nothing on the hub
+ * would ever end that ring. Native endCall() ends every live system call, so act only when
+ * the native state shows a lone unanswered ring for exactly this call.
+ */
+async function endStaleNativeRing(callId, reason = "stale") {
+  const kit = nativeCallKit();
+  if (!callId || !isNativePhoneShell() || !kit?.getCallState || !kit?.endCall) return false;
+  try {
+    const st = await kit.getCallState();
+    if (
+      !isStaleNativeRing(callId, st, {
+        currentCallId: state.call?.callId || "",
+        inGroup: Boolean(state.group),
+      })
+    ) {
+      return false;
+    }
+    console.warn("[ios] ending a ring for a call that already ended here", callId, reason);
+    await kit.endCall({ callId });
+    return true;
+  } catch (e) {
+    console.warn("[ios] stale ring check failed", e);
+    return false;
+  }
 }
 
 /** Deduped late force — never force gum before ~2.5s (early setActive silence). */
@@ -27267,6 +27316,14 @@ async function bootIosCallKit() {
     });
     await kit.addListener("incomingPush", async (ev) => {
       if (!callKitEnabled()) return;
+      // The Decline beat this push (or a retained push replays). App builds through 1.0.2
+      // report such a push to CallKit again; stop that ring instead of joining it.
+      const endedPushId = ev?.callId ? String(ev.callId) : "";
+      if (endedPushId && endedCalls.has(endedPushId)) {
+        console.info("[ios] incomingPush for a call that already ended here", endedPushId);
+        void endStaleNativeRing(endedPushId, "late-push");
+        return;
+      }
       // Do NOT resetCallKitGate here — retained incomingPush can arrive after
       // callAnswered and would wipe answered/audioActive (lock-screen race).
       callKitGate.systemRinging = true;
@@ -27324,6 +27381,7 @@ async function bootIosCallKit() {
     });
     await kit.addListener("nativeRemoteEnded", (ev) => {
       const endedCallId = String(ev?.callId || "").trim();
+      endedCalls.remember(endedCallId);
       const activeCallId = String(
         state.call?.callId || state.pendingNativeCallId || ""
       ).trim();
