@@ -7,6 +7,8 @@
  * for production parents.
  */
 
+import { grandstreamTimeZone } from "./grandstreamTimeZone.js";
+
 export type Ht801ConfigInput = {
   /** Optional; when set, device rejects config if MAC mismatches */
   mac?: string | null;
@@ -35,6 +37,11 @@ export type Ht801ConfigInput = {
    * DNS hostnames (public CA / Let's Encrypt) and disabled for raw IPs.
    */
   validateServerCert?: boolean;
+  /**
+   * The household's IANA time zone (e.g. "America/New_York"). The adapter stamps it on
+   * Caller ID, and handsets set their clocks from that. Omitted: the factory zone stays.
+   */
+  timeZone?: string | null;
 };
 
 function escapeXml(s: string): string {
@@ -229,6 +236,15 @@ export function buildHt801ConfigXml(input: Ht801ConfigInput): string {
   // and do not let DHCP Option 42 replace it with a missing/broken server.
   lines.push(p("P30", "pool.ntp.org"));
   lines.push(p("P144", 0)); // Allow DHCP Option 42 to override NTP: No
+  // The household's time zone. Caller ID carries the adapter's date and time and many
+  // handsets set their clocks from it; the factory zone is US Central, so a New York
+  // handset ran an hour slow after every call. DHCP Option 2 must not replace it.
+  const tz = grandstreamTimeZone(input.timeZone);
+  if (tz) {
+    lines.push(p("P64", "customize")); // Time Zone: self-defined
+    lines.push(p("P246", tz)); // Self-defined time zone, POSIX with the DST offset written out
+    lines.push(p("P143", 0)); // Allow DHCP Option 2 to override time zone: No
+  }
   lines.push(p("P81", 0)); // Unregister On Reboot: No
   // Do not allow outbound when unregistered — clearer failure than a black hole.
   lines.push(p("P109", 0)); // Outgoing Call without Registration: No
