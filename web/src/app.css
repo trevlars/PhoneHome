@@ -23910,6 +23910,84 @@ html:is(
   text-shadow: none !important;
 }
 
+/* Surfaces the native-app pass found (Dec 28): Parent's legal footer at the bottom of a
+   long page, the signed-out "Use a different Mothership" row, and selected Quiet Time
+   presets. They used the page's muted ink and the accent as text on whatever the page
+   is there; give them the theme's panel surface and inks instead. */
+html[data-theme]:not([data-theme="modern"]) .parent-legal {
+  padding: 16px 16px 10px;
+  border: 1px solid var(--line-panel, var(--line));
+  border-radius: 14px;
+  background: var(--panel-solid);
+  color: var(--muted-panel, var(--muted));
+}
+html[data-theme]:not([data-theme="modern"]) .parent-legal :is(strong, .parent-legal-brand) {
+  color: var(--ink-panel, var(--ink));
+}
+html[data-theme]:not([data-theme="modern"]) .parent-legal a {
+  color: var(--panel-accent, var(--accent));
+}
+html[data-theme]:not([data-theme="modern"]) .parent-legal .tiny {
+  opacity: 1;
+}
+html[data-theme]:not([data-theme="modern"]) .mothership-own-row {
+  border-color: var(--line-panel, var(--line));
+  background: var(--panel-solid);
+}
+html[data-theme]:not([data-theme="modern"]) .mothership-own-copy {
+  color: var(--muted-panel, var(--muted));
+}
+html[data-theme]:not([data-theme="modern"]) :is(.mothership-own-copy strong, .mothership-own-go) {
+  color: var(--panel-accent, var(--accent));
+}
+html[data-theme]:not([data-theme="modern"]) .preset.on {
+  color: var(--panel-accent, var(--accent));
+}
+
+html[data-theme]:not([data-theme="modern"]) .parent-legal :is(p, .tiny) {
+  color: var(--muted-panel, var(--muted));
+}
+/* Initials avatars in lists and on the call screen. avatarStyle() picks each person's
+   tile from a palette by their id; in these themes part of the palette is too light for
+   white letters (TomSpace, Aero and Tunes 5 of 8 colors, DOS 4, Windbreaker 3, Xenon 2,
+   32-Bit, PocketGame and Craig 1). Its drop shadow is inline, so the halo is !important. */
+html:is(
+    [data-theme="dos80s"],
+    [data-theme="bit1632"],
+    [data-theme="aero2000s"],
+    [data-theme="windbreaker80s"],
+    [data-theme="tunes2000s"],
+    [data-theme="xenon2000s"],
+    [data-theme="gba2000s"],
+    [data-theme="tomspace"],
+    [data-theme="craigslist"]
+  )
+  .avatar:not(.has-photo):not(.speed) {
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.85), 0 1px 2px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* The PhoneHome wordmark, top left of every screen. WCAG exempts logos, but half of it
+   vanished in most themes: the kid view's hard-coded orange "Home" (1.0:1 to 2.1:1 on
+   light themes) and accents that match the page (Baja teal on teal, Windbreaker purple
+   on dark teal). --wm-phone / --wm-home color it on every page; Home's own background
+   (lighter in Aero, Baja, Backrooms, Coaster) can override with --wm-phone-home /
+   --wm-home-home. The kid view, sign-in screens and setup board use the same wordmark. */
+html[data-theme]:not([data-theme="modern"]) .mark.wordmark.home-wordmark {
+  color: var(--wm-phone, var(--ink));
+}
+html[data-theme]:not([data-theme="modern"]) .mark.wordmark.home-wordmark > span {
+  color: var(--wm-home, var(--accent));
+}
+html.phone-home[data-theme]:not([data-theme="modern"]) .home-brand-lockup .mark.wordmark {
+  color: var(--wm-phone-home, var(--wm-phone, var(--ink)));
+}
+html.phone-home[data-theme]:not([data-theme="modern"]) .home-brand-lockup .mark.wordmark > span {
+  color: var(--wm-home-home, var(--wm-home, var(--accent)));
+}
+html[data-theme]:not([data-theme="modern"]) .parent-legal .parent-legal-brand > span {
+  color: var(--panel-accent, var(--accent));
+}
+
 /* Every theme, Modern too: Home's status chip ("Quiet Time on — VIP still ring")
    was cut off mid-word. Its ellipsis can't apply to a flex container's bare text,
    so let it wrap to two lines like the Talk today pill beside it. */
@@ -23956,6 +24034,9 @@ html[data-theme="retro90s"] {
   --badge-accent: #7000c8;
   --placeholder: #5a4a78;
   --ghost-danger: #b02525;
+  --wm-phone: #f8f4ff;
+  --wm-home: #b44dff;
+  --wm-home-home: #d29bff;
 }
 html[data-theme="retro90s"] .dock-indicator {
   background: #4a2a78;
@@ -23992,10 +24073,14 @@ html[data-theme="aero2000s"] {
   --action-danger-muted: #f4fbff;
   --cap-accent: #1f5c0c;
   --kicker: #276911;
-  --badge-accent: #2a7212;
+  --badge-accent: #226010;
   --placeholder: #4a6476;
   --ghost-danger: #a02020;
   --ready-ink: #f0fff0;
+  --wm-phone: #fff;
+  --wm-home: #8fd94a;
+  --wm-phone-home: #14324a;
+  --wm-home-home: #1f6a0e;
 }
 html.phone-home[data-theme="aero2000s"] :is(.home-brand .who, .status-chip, .usage-meta span, .usage-meta strong) {
   color: #14324a;
@@ -24047,9 +24132,6 @@ html[data-theme="aero2000s"] :is(button.danger:not(.ghost), button.call-hangup) 
 html[data-theme="aero2000s"] .sheet :is(.gp-kid-check, .parent-sec-hint, p.tiny, .check-row) {
   color: #24394a;
 }
-html[data-theme="aero2000s"] .avatar:not(.has-photo):not(.speed) {
-  text-shadow: 0 0 2px rgba(0, 0, 0, 0.85);
-}
 
 /* ── Tunes ── brushed metal: dark ink, deeper blue for text. */
 html[data-theme="tunes2000s"] {
@@ -24075,6 +24157,8 @@ html[data-theme="tunes2000s"] {
   --placeholder: #5a606a;
   --ghost-danger: #a51e1e;
   --ready-ink: #0a2a14;
+  --wm-phone: #1a1e24;
+  --wm-home: #163a73;
 }
 html[data-theme="tunes2000s"] :is(.topbar .who, .home-brand .who, .parent-group-label) {
   color: #1d2127;
@@ -24131,6 +24215,8 @@ html[data-theme="gba2000s"] {
   --panel: #b8d45a;
   --panel-solid: #b8d45a;
   --sheet-bg: #b8d45a;
+  --wm-phone: #082808;
+  --wm-home: #183c18;
 }
 html[data-theme="gba2000s"] :is(.usage-bar, .parent-summary-chip, .parent-pill, .status-chip, .kid-phone-status) {
   background: #a9c62a;
@@ -24148,6 +24234,17 @@ html[data-theme="gba2000s"] .manage-row {
 }
 html[data-theme="gba2000s"] .sheet label {
   color: #082808;
+}
+/* The LCD gradient ended in the darkest green at the bottom of the screen, where the
+   dark ink of whatever scrolls there (group labels, the legal footer) disappears. */
+html[data-theme="gba2000s"] .atmosphere {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 3px, rgba(15, 56, 15, 0.06) 3px 4px),
+    linear-gradient(180deg, #9bbc0f 0%, #8bac0f 100%);
+}
+/* Flat LCD: no dock shadow darkening the labels that scroll just above it. */
+html[data-theme="gba2000s"] .dock {
+  box-shadow: none;
 }
 
 /* ── Cartoon Pop ── */
@@ -24174,6 +24271,8 @@ html[data-theme="cartoon2000s"] {
   --ghost-danger: #a3133a;
   --avatar-fill: #1456a6;
   --muted-panel: #2d2d41;
+  --wm-phone: #1a1a2e;
+  --wm-home: #1446a0;
 }
 html[data-theme="cartoon2000s"] .status-chip.danger {
   text-shadow: 1px 1px 0 #7a0a2a, -1px 1px 0 #7a0a2a, 1px -1px 0 #7a0a2a, -1px -1px 0 #7a0a2a;
@@ -24219,6 +24318,8 @@ html[data-theme="millennialGray"] {
   --badge-accent: #2c2a28;
   --placeholder: #5e5a55;
   --ghost-danger: #952929;
+  --wm-phone: #2c2a28;
+  --wm-home: #3a3836;
 }
 html[data-theme="millennialGray"] .auth-sheet :is(button.ghost, .btn-ghost, summary) {
   color: #2c2a28;
@@ -24244,9 +24345,11 @@ html[data-theme="xenon2000s"] {
   --action-danger-muted: #e0d0f0;
   --cap-accent: #ff7ae2;
   --kicker: #aa1589;
-  --badge-accent: #a21482;
+  --badge-accent: #8f1170;
   --placeholder: #5a4080;
   --ghost-danger: #bc1d43;
+  --wm-phone: #fff;
+  --wm-home: #ff4fd8;
 }
 html[data-theme="xenon2000s"] .pin-modal-card :is(h2, p, label) {
   color: #1a0a30;
@@ -24305,6 +24408,9 @@ html[data-theme="wood70s"] {
   --badge-accent: #fff0c8;
   --placeholder: #d9c0a0;
   --ghost-danger: #ffb4a0;
+  --wm-phone: #f7ecd8;
+  --wm-home: #e0a824;
+  --wm-home-home: #f6d27a;
 }
 html[data-theme="wood70s"] .speed-grid .speed-slot .speed-face .speed-initials {
   color: #140c04;
@@ -24332,6 +24438,8 @@ html[data-theme="bit1632"] {
   --badge-accent: #f5c542;
   --placeholder: #d0c6ea;
   --ghost-danger: #ff8fb0;
+  --wm-phone: #faf8ff;
+  --wm-home: #f5c542;
 }
 html[data-theme="bit1632"] .speed-grid .speed-slot .speed-face .speed-initials {
   text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
@@ -24366,6 +24474,10 @@ html[data-theme="windbreaker80s"] {
   --badge-accent: #4a1a6b;
   --placeholder: #4a3a58;
   --ghost-danger: #9a1a2a;
+  --wm-phone: #f5f0e6;
+  --wm-home: #c9a2ff;
+  --wm-phone-home: #1a1430;
+  --wm-home-home: #4a1a6b;
 }
 html.phone-home[data-theme="windbreaker80s"] :is(.home-brand .who, .status-chip, .home-title, .gp-call-coach, .home-wordmark) {
   color: #1a1430;
@@ -24419,6 +24531,8 @@ html[data-theme="dad80s"] {
   --badge-accent: #6b2a3a;
   --placeholder: #4a5a70;
   --ghost-danger: #8a2a3a;
+  --wm-phone: #fff;
+  --wm-home: #f5efe4;
 }
 html[data-theme="dad80s"] :is(.topbar .who, .home-brand .who, .parent-group-label, .mark:not(.wordmark), h1.gp-settings-title),
 html[data-theme="dad80s"] :is(.lede, .lede.tight, h1):not(.sheet *) {
@@ -24468,6 +24582,8 @@ html[data-theme="tomspace"] {
   --badge-accent: #8a005c;
   --placeholder: #5a3060;
   --ghost-danger: #c0102a;
+  --wm-phone: #fff;
+  --wm-home: #8a9cff;
 }
 html[data-theme="tomspace"] .parent-pill {
   color: #f8ecff;
@@ -24488,7 +24604,6 @@ html[data-theme="tomspace"] :is(button.danger:not(.ghost), button.call-hangup) {
 }
 html[data-theme="tomspace"] .avatar:not(.has-photo):not(.speed) {
   color: #fff;
-  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
 }
 html[data-theme="tomspace"] :is(.sheet, .control-card) h3.parent-subhead {
   color: #ab0072;
@@ -24514,6 +24629,8 @@ html[data-theme="emo2000s"] {
   --kicker: #ff5ca3;
   --badge-accent: #ff7ab4;
   --placeholder: #c0b0b8;
+  --wm-phone: #fff;
+  --wm-home: #ff2d87;
 }
 html[data-theme="emo2000s"] :is(button.primary, .btn-primary, a.primary) {
   color: #0a0a0a;
@@ -24548,6 +24665,10 @@ html[data-theme="baja"] {
   --action-danger-muted: #f2fffa;
   --muted: #c8f3ed;
   --gp-tap-hint: #f2fffa;
+  --wm-phone: #f2fffa;
+  --wm-home: #c8ff2a;
+  --wm-phone-home: #021a1c;
+  --wm-home-home: #004a47;
 }
 html.phone-home[data-theme="baja"] :is(.home-brand .who, .status-chip, .home-title, .gp-call-coach, .gp-call-coach-title) {
   color: #021a1c;
@@ -24581,6 +24702,9 @@ html[data-theme="baja"] .speed-slot.empty .speed-placeholder.speed-key-glyph {
 html[data-theme="baja"] .grandparent-chrome .speed-slot .speed-tap-hint {
   text-shadow: 1px 1px 0 #012b29, -1px 1px 0 #012b29, 1px -1px 0 #012b29, -1px -1px 0 #012b29;
 }
+html[data-theme="baja"] .speed-slot.pad-familyroom .speed-name.familyroom-wordmark {
+  text-shadow: 0 0 2px rgba(1, 43, 41, 0.9);
+}
 
 /* ── Flat ── iOS-7 blue and gray, darkened to pass on white and #efeff4. */
 html[data-theme="flat2013"] {
@@ -24609,6 +24733,8 @@ html[data-theme="flat2013"] {
   --flat-blue: #0062cc;
   --flat-gray: #636366;
   --flat-purple: #4b49c8;
+  --wm-phone: #000;
+  --wm-home: #0062cc;
 }
 html[data-theme="flat2013"] :is(.auth-promise, .auth-sub, .tiny, label, .check-row, [id="am-status"], .am-sub) {
   color: #636366;
@@ -24655,6 +24781,8 @@ html[data-theme="craigslist"] {
   --action-danger: #a00000;
   --placeholder: #444;
   --ghost-danger: #a00000;
+  --wm-phone: #800080;
+  --wm-home: #800080;
 }
 html[data-theme="craigslist"] .speed-initials {
   color: #000;
@@ -24687,6 +24815,10 @@ html[data-theme="backrooms"] {
   --avatar-fill: #6b5a2e;
   --avatar-ink: #fff;
   --muted-panel: #3f3416;
+  --wm-phone: #f5eed0;
+  --wm-home: #f0e878;
+  --wm-phone-home: #2a2210;
+  --wm-home-home: #4a3c0c;
 }
 html[data-theme="backrooms"] :is(.status-chip, .kid-phone-status) {
   background: #efe6c0;
@@ -24762,6 +24894,10 @@ html[data-theme="coaster"] {
   --avatar-fill: #000080;
   --ready-ink: #000;
   --muted-panel: #303030;
+  --wm-phone: #fff;
+  --wm-home: #ffe040;
+  --wm-phone-home: #000;
+  --wm-home-home: #000080;
 }
 html[data-theme="coaster"] :is(.parent-pill.is-on, .parent-pill.is-off, .parent-pill.is-quiet) {
   background: #1e5a14;
@@ -24801,6 +24937,8 @@ html[data-theme="dos80s"] {
   --kicker: #ffb000;
   --badge-accent: #ffb000;
   --placeholder: #7dcc7d;
+  --wm-phone: #b8f0b8;
+  --wm-home: #ffb000;
 }
 html[data-theme="dos80s"] :is(button.danger:not(.ghost), button.call-hangup) {
   background: #b82e2e;
@@ -24828,6 +24966,8 @@ html[data-theme="highContrast"] {
   --avatar-fill: #000;
   --action-danger: #000;
   --action-danger-muted: #000;
+  --wm-phone: #000;
+  --wm-home: #000;
 }
 html[data-theme="highContrast"] .speed-grid .speed-slot .speed-face .speed-initials-key {
   filter: none;
@@ -24856,6 +24996,8 @@ html[data-theme="highContrastDark"] {
   --avatar-fill: #000;
   --action-danger: #000;
   --action-danger-muted: #000;
+  --wm-phone: #fff;
+  --wm-home: #ffcc00;
 }
 html[data-theme="highContrastDark"] .speed-grid .speed-slot .speed-face .speed-initials-key {
   opacity: 1;

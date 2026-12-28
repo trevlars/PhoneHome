@@ -44,6 +44,9 @@ const OUT = path.resolve(args.out || path.join(ROOT, "tmp", "theme-audit"), ENGI
 const ALL_THEMES = parseThemes();
 const THEMES = args.themes ? args.themes.split(",") : ALL_THEMES.map((t) => t.id);
 const SCREEN_FILTER = args.screens ? new Set(args.screens.split(",")) : null;
+/** --native: run as the iOS app does (Capacitor shell, CallKit, app-only UI such as the unlock card).
+    The plugin is stubbed like app 1.0.2: no getPlusStatus, so every theme counts as unlocked. */
+const NATIVE = Boolean(args.native);
 
 /** Appended to the served app.js (a module) so the audit can paint call / PIN / toast states. */
 const AUDIT_HOOK = `
@@ -166,8 +169,9 @@ function collectInPage() {
     range.selectNodeContents(node);
     const all = [...range.getClientRects()].filter((r) => r.width > 1.5 && r.height > 4);
     if (!all.length) continue;
-    // Logotypes are exempt from contrast rules; disabled controls too (WCAG 1.4.3).
-    if (el.closest(".wordmark, .home-wordmark, .brand, .parent-legal-brand, .ms-op-wordmark")) continue;
+    // WCAG exempts logotypes, but a PhoneHome wordmark half that vanishes into a theme's page
+    // still looks broken: hold it to the large-text bar (3:1). Disabled controls stay exempt.
+    const logo = Boolean(el.closest(".wordmark, .home-wordmark, .brand, .parent-legal-brand, .ms-op-wordmark"));
     if (el.closest("button:disabled, [aria-disabled='true'], fieldset:disabled, option")) continue;
     const { box, scroller } = clipBox(el);
     let clippedPx = 0;
@@ -226,7 +230,8 @@ function collectInPage() {
       opacity: op,
       fontSize: fs,
       fontWeight: fw,
-      large: isLarge(fs, fw),
+      large: logo || isLarge(fs, fw),
+      logo,
       family: cs.fontFamily.split(",")[0].replace(/["']/g, "").trim(),
       shadow: cs.textShadow,
       stroke: parseFloat(cs.webkitTextStrokeWidth) || 0,
@@ -445,11 +450,14 @@ async function newPage(browser, base, { session, theme }) {
   }
   await context.route(/\/app\.js(\?.*)?$/, async (route) => {
     const res = await route.fetch();
-    const body = (await res.text()) + AUDIT_HOOK;
+    let body = (await res.text()) + AUDIT_HOOK;
+    // The audit serves the app from 127.0.0.1, which the native boot treats as the app's bundled
+    // copy (and asks the shell to reload into the Mothership). Here it is the Mothership.
+    if (NATIVE) body = body.replace('return host === "localhost" || host === "127.0.0.1" || host === "";', 'return host === "";');
     await route.fulfill({ response: res, body, headers: { ...res.headers(), "content-length": String(Buffer.byteLength(body)) } });
   });
   await context.addInitScript(
-    ({ sid, theme }) => {
+    ({ sid, theme, native }) => {
       try {
         localStorage.clear();
         if (sid) localStorage.setItem("kl_session", sid);
@@ -465,6 +473,31 @@ async function newPage(browser, base, { session, theme }) {
         localStorage.setItem("kl_ui_theme", theme);
       } catch {
         /* ignore */
+      }
+      if (native) {
+        const kit = new Proxy(
+          {},
+          {
+            get: (_t, prop) => {
+              if (prop === "then") return undefined;
+              if (prop === "getMothershipUrl") return async () => ({ url: location.origin });
+              if (prop === "getOnboarding") return async () => ({ howItWorksDone: true });
+              if (prop === "hasSavedLogin") return async () => ({ saved: false });
+              if (prop === "getPlusStatus")
+                return async () => {
+                  throw new Error("getPlusStatus not implemented");
+                };
+              return async () => ({});
+            },
+          }
+        );
+        window.Capacitor = {
+          isNativePlatform: () => true,
+          getPlatform: () => "ios",
+          isPluginAvailable: () => true,
+          Plugins: new Proxy({}, { get: (_t, prop) => (prop === "then" ? undefined : kit) }),
+        };
+        return;
       }
       // The native shell runs with ph-standalone (solid sheets, no glass): emulate it.
       const mm = window.matchMedia.bind(window);
@@ -487,7 +520,7 @@ async function newPage(browser, base, { session, theme }) {
         document.documentElement.classList.add("capacitor-native", "ph-standalone");
       });
     },
-    { sid: session || "", theme }
+    { sid: session || "", theme, native: NATIVE }
   );
   const page = await context.newPage();
   page.on("pageerror", (err) => console.error(`  pageerror [${theme}]: ${err.message}`));
@@ -632,6 +665,22 @@ const PARENT_SCREENS = [
       await fakeCall(p, "active");
     },
   },
+  {
+    id: "call-treehouse",
+    run: async (p) => {
+      await nav(p, "phone");
+      await p.evaluate(() => {
+        const a = window.__phAudit;
+        const s = a.state;
+        const me = s.activeLineId;
+        const others = (s.directory || []).filter((d) => d.id !== me).slice(0, 2).map((d) => d.id);
+        s.group = { roomId: "audit-room", status: "active", playRoom: true, hostLineId: others[0], members: [me, ...others], invited: [] };
+        s.callStartedAt = Date.now() - 125_000;
+        a.paintCallLayer();
+      });
+      await settle(p, 600);
+    },
+  },
 ];
 
 const KID_SCREENS = [
@@ -658,7 +707,20 @@ const GP_SCREENS = [
   },
 ];
 
-const LOGGED_OUT_SCREENS = [{ id: "signed-out", run: async (p) => settle(p, 600) }];
+const LOGGED_OUT_SCREENS = [
+  { id: "signed-out", run: async (p) => settle(p, 600) },
+  {
+    id: "sign-in",
+    run: async (p) => {
+      await p.evaluate(() => {
+        const a = window.__phAudit;
+        a.state.screen = "returning";
+        a.render();
+      });
+      await settle(p, 800);
+    },
+  },
+];
 
 /* ───────────────────────── capture ───────────────────────── */
 
@@ -697,8 +759,9 @@ async function runGroup(browser, base, { theme, session, screens, label }) {
         await page.evaluate(() => {
           const a = window.__phAudit;
           if (!a) return;
-          if (a.state.call) {
+          if (a.state.call || a.state.group) {
             a.state.call = null;
+            a.state.group = null;
             a.paintCallLayer();
           }
           document.querySelectorAll(".pin-modal, .pin-modal-backdrop, .modal-backdrop").forEach((m) => m.remove());
