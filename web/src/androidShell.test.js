@@ -43,3 +43,22 @@ test("android registers an FCM token and does not hard-release the WebView mic",
   );
   assert.match(refresh, /if \(!isNativeIosShell\(\)/);
 });
+
+test("android never rings again for a call that already ended here", () => {
+  const calls = fs.readFileSync(
+    path.join(
+      here,
+      "../../mobile/plugins/phonehome-callkit/android/src/main/java/app/phonehome/callkit/PhoneHomeCalls.kt"
+    ),
+    "utf8"
+  );
+  const report = calls.slice(calls.indexOf("fun reportIncoming("), calls.indexOf("fun startOutgoing("));
+  const refuse = report.indexOf("alreadyEnded(callId)");
+  assert.ok(refuse >= 0, "reportIncoming must refuse calls that already ended");
+  // Before the call becomes live, the notification posts, or Telecom rings.
+  for (const later of ["live = LiveCall(", "incomingNotification(", "addNewIncomingCall("]) {
+    assert.ok(report.indexOf(later) > refuse, `${later} must come after the ended-call check`);
+  }
+  const end = calls.slice(calls.indexOf("private fun end("), calls.indexOf("fun setConnected("));
+  assert.match(end, /if \(call != null && !call\.outgoing && call\.callId != "call"\) rememberEnded\(call\.callId\)/);
+});

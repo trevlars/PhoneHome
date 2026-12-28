@@ -181,6 +181,29 @@ class PhoneHomeCallKitTests: XCTestCase {
         XCTAssertEqual(state.disconnectGraceExpired(peer: peer), .endRemote)
     }
 
+    func testEndedCallIdsRememberDeclinedCallsAndIgnoreBlankIds() {
+        let ended = PhoneHomeEndedCallIds()
+        XCTAssertFalse(ended.contains("call_vxypDaWiEF"))
+        ended.remember("call_vxypDaWiEF")
+        XCTAssertTrue(ended.contains("call_vxypDaWiEF"))
+        XCTAssertTrue(ended.contains(" call_vxypDaWiEF "))
+        ended.remember(nil)
+        ended.remember("  ")
+        XCTAssertFalse(ended.contains(nil))
+        XCTAssertFalse(ended.contains(""))
+    }
+
+    func testEndedCallIdsKeepTheMostRecentCalls() {
+        let ended = PhoneHomeEndedCallIds(limit: 3)
+        ["a", "b", "c"].forEach { ended.remember($0) }
+        ended.remember("a")
+        ended.remember("d")
+        XCTAssertFalse(ended.contains("b"))
+        XCTAssertTrue(ended.contains("a"))
+        XCTAssertTrue(ended.contains("c"))
+        XCTAssertTrue(ended.contains("d"))
+    }
+
     func testStaleNativePeerGenerationCannotEndNewCall() {
         let state = PhoneHomeNativeTerminationState()
         let stale = PhoneHomeNativePeerGeneration(callId: "same-call", generation: 5)

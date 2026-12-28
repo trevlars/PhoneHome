@@ -58,10 +58,24 @@ import Intents
     /// hub's call.hold / call.hangup unread on its WebSocket until ICE times out.
     private var webViewSignalWake: Timer?
     private let webViewSignalWakeInterval: TimeInterval = 0.5
+    /// An unanswered incoming ring ends only when the WebView reads the hub's call.hangup
+    /// (caller gave up, ring timeout). Woken by a VoIP push in the background, the WebView
+    /// stopped reading within seconds: call_1Dae6TRZiY rang 49 s after the caller hung up,
+    /// and a ring that outlived the hub broke the next call on another phone (Dec 28). CallKit
+    /// has no ring timeout of its own, and a swiped-away banner keeps ringing. The hub gives
+    /// up after 40 s, swept every 5 s, so a ring still up 50 s after its report is stale.
+    private let unansweredRingLimit: TimeInterval = 50
+    /// Main thread only. Watched unanswered incoming rings: limit timer and call id.
+    private var ringLimitWork: [UUID: DispatchWorkItem] = [:]
+    private var ringingCallIds: [UUID: String] = [:]
+    private var ringSignalWake: Timer?
+    private var ringBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// Local/system hold is distinct from remote hold: CallKit may deactivate its
     /// session for this state, while remote hold keeps it active for native MOH.
     private var localHeld = false
     private let endState = PhoneHomeCallEndState()
+    /// Calls that already ended here. A late VoIP push or offer for one must never ring again.
+    private let endedCallIds = PhoneHomeEndedCallIds()
     private var holdTransactionUuid: UUID?
     private var deferredEndUuid: UUID?
     private var endTransactionsInFlight = Set<UUID>()
@@ -401,6 +415,18 @@ import Intents
             completion?(nil)
             return
         }
+        // Declined or ended here already: an offer or push that lost the race with the
+        // Decline. Ringing for it again rang until the app was force-quit (Dec 27-28),
+        // because the hub had finished the call. Refuse before touching any call state.
+        if endedCallIds.contains(callId) {
+            print("[PhoneHomeCallKit] not reporting callId=\(callId) — it already ended here")
+            completion?(NSError(
+                domain: "PhoneHomeCallKit",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Call already ended"]
+            ))
+            return
+        }
         endNativeMedia()
         reportedCallIds.insert(callId)
         let uuid = uuidFor(callId: callId)
@@ -432,8 +458,114 @@ import Intents
                 return
             }
             self.donateStartCallIntent(handle: handle, displayName: callerName, direction: .incoming)
+            DispatchQueue.main.async {
+                self.startRingWatch(uuid: uuid, callId: callId)
+            }
             completion?(nil)
         }
+    }
+
+    // MARK: - Unanswered ring watch
+
+    /// Main thread. Keep the WebView reading the hub while this call rings, so its
+    /// call.hangup ends the ring, and end the ring ourselves if it outlives the hub.
+    private func startRingWatch(uuid: UUID, callId: String) {
+        guard ringLimitWork[uuid] == nil, !endState.isEnding(uuid) else { return }
+        // Answered before this ran (the report completion hops to main).
+        if uuid == activeUuid && callAnswered { return }
+        if let call = controller.callObserver.calls.first(where: { $0.uuid == uuid }),
+           call.hasEnded || call.hasConnected || call.isOutgoing {
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.endUnansweredRing(uuid: uuid)
+        }
+        ringLimitWork[uuid] = work
+        ringingCallIds[uuid] = callId
+        DispatchQueue.main.asyncAfter(deadline: .now() + unansweredRingLimit, execute: work)
+        beginRingBackgroundTask()
+        armRingSignalWake()
+    }
+
+    /// Any thread. Answer, End/Decline, remote end or reset: stop watching that ring.
+    private func stopRingWatch(uuid: UUID?) {
+        let stop = { [weak self] in
+            guard let self else { return }
+            if let uuid {
+                self.ringLimitWork.removeValue(forKey: uuid)?.cancel()
+                self.ringingCallIds.removeValue(forKey: uuid)
+            } else {
+                self.ringLimitWork.values.forEach { $0.cancel() }
+                self.ringLimitWork.removeAll()
+                self.ringingCallIds.removeAll()
+            }
+            self.releaseRingWakeIfIdle()
+        }
+        if Thread.isMainThread { stop() } else { DispatchQueue.main.async(execute: stop) }
+    }
+
+    /// Main thread. The hub has long given up on this call; its hangup never reached us.
+    private func endUnansweredRing(uuid: UUID) {
+        ringLimitWork.removeValue(forKey: uuid)
+        let callId = ringingCallIds.removeValue(forKey: uuid)
+        defer { releaseRingWakeIfIdle() }
+        guard !endState.isEnding(uuid),
+              !(uuid == activeUuid && callAnswered),
+              let call = controller.callObserver.calls.first(where: { $0.uuid == uuid }),
+              !call.hasEnded, !call.hasConnected, !call.isOutgoing
+        else { return }
+        print("[PhoneHomeCallKit] unanswered ring outlived the hub — ending callId=\(callId ?? "?")")
+        provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
+        if uuid == activeUuid {
+            // Same path as a Decline: tell the hub (harmless if it already ended the call)
+            // and the WebView, and tear down this call's state.
+            _ = beginImmediateEnd(uuid: uuid)
+        } else {
+            // A stale second ring next to the current call: end only that ring and leave
+            // the current call's state alone.
+            endedCallIds.remember(callId)
+            if let callId { reportedCallIds.remove(callId) }
+        }
+    }
+
+    /// Main thread. Same evaluateJavaScript round trip as armWebViewSignalWake: it lets
+    /// the sleeping WebView run its queued WebSocket messages while the phone rings.
+    private func armRingSignalWake() {
+        guard ringSignalWake == nil else { return }
+        ringSignalWake = Timer.scheduledTimer(
+            withTimeInterval: webViewSignalWakeInterval,
+            repeats: true
+        ) { [weak self] timer in
+            guard let self, !self.ringLimitWork.isEmpty else {
+                timer.invalidate()
+                self?.ringSignalWake = nil
+                return
+            }
+            self.plugin?.webView?.evaluateJavaScript("0") { _, _ in }
+        }
+    }
+
+    /// Main thread. Background time for the WebView to read the hub's hangup while the
+    /// phone rings; iOS caps it (about 30 s), and the limit timer covers the rest.
+    private func beginRingBackgroundTask() {
+        guard ringBackgroundTask == .invalid else { return }
+        ringBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "PhoneHomeRinging") {
+            [weak self] in
+            self?.endRingBackgroundTask()
+        }
+    }
+
+    private func endRingBackgroundTask() {
+        guard ringBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(ringBackgroundTask)
+        ringBackgroundTask = .invalid
+    }
+
+    private func releaseRingWakeIfIdle() {
+        guard ringLimitWork.isEmpty else { return }
+        ringSignalWake?.invalidate()
+        ringSignalWake = nil
+        endRingBackgroundTask()
     }
 
     public func startOutgoing(callId: String, handle: String) {
@@ -541,6 +673,11 @@ import Intents
         nativeKickRequested: Bool,
         remoteConnectionState: String? = nil
     ) {
+        // activeCallId is one slot: only trust it for the UUID that callId hashes to.
+        if let callId = snapshot.callId, uuidFor(callId: callId) == snapshot.callUUID {
+            endedCallIds.remember(callId)
+        }
+        stopRingWatch(uuid: snapshot.callUUID)
         callAnswered = false
         activeConnectedAt = nil
         audioSessionActive = false
@@ -1228,6 +1365,8 @@ import Intents
     // MARK: - CXProviderDelegate
 
     public func providerDidReset(_ provider: CXProvider) {
+        endedCallIds.remember(activeCallId)
+        stopRingWatch(uuid: nil)
         activeUuid = nil
         activeCallId = nil
         activeHandle = nil
@@ -1256,6 +1395,7 @@ import Intents
         // Category only — CallKit activates in didActivate. Do not setActive here.
         // Keep earpiece unless the softphone already asked for speaker.
         endState.prepareForNewCall(action.callUUID)
+        stopRingWatch(uuid: action.callUUID)
         if !speakerOn { enableProximityIfInCall() } else { disableProximity() }
         configureAudioSession(activate: false)
         callAnswered = true
@@ -1643,6 +1783,17 @@ import Intents
         // Line ids (no SDP) so JS can send call.accepted before pending offer lands.
         let fromLineId = (root["fromLineId"] as? String) ?? handle
         let toLineId = (root["toLineId"] as? String) ?? ""
+        // The push lost the race with the Decline (the hub's call.offer over the socket rang
+        // first). PushKit still needs a CallKit report, so report and end it at once.
+        if endedCallIds.contains(callId) {
+            reportAlreadyEndedCall(
+                callId: callId,
+                handle: handle,
+                callerName: callerName,
+                completion: completion
+            )
+            return
+        }
         // Stale VoIP after the toggle is off: still report (Apple requirement), then end.
         if !isCallKitEnabled() {
             print("[PhoneHomeCallKit] unexpected VoIP while CallKit off — report+end")
@@ -1681,6 +1832,35 @@ import Intents
             if !toLineId.isEmpty { pushData["toLineId"] = toLineId }
             self.emit("incomingPush", data: pushData, retain: true)
             completion()
+        }
+    }
+
+    /// VoIP push for a call that already ended here. Every VoIP push must reach CallKit, so
+    /// report the call's own UUID: CallKit refuses it while it still knows the ended call
+    /// (callUUIDAlreadyExists), and a call it accepts is ended at once. No call state, JS
+    /// event or hangup changes: the call is over on this phone and on the hub.
+    private func reportAlreadyEndedCall(
+        callId: String,
+        handle: String,
+        callerName: String,
+        completion: @escaping () -> Void
+    ) {
+        let uuid = uuidFor(callId: callId)
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: handle)
+        update.localizedCallerName = callerName
+        update.hasVideo = false
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            DispatchQueue.main.async {
+                if error == nil {
+                    self?.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+                }
+                print(
+                    "[PhoneHomeCallKit] VoIP push for ended callId=\(callId) " +
+                    (error == nil ? "reported and ended" : "refused by CallKit")
+                )
+                completion()
+            }
         }
     }
 
