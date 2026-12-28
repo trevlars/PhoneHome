@@ -8696,7 +8696,18 @@ export function ataConfigXmlForDevice(
     configServerPath,
     upgradeVia: configServerPath ? (viaHttps as 1 | 2) : undefined,
     adminPassword: opts.adminPassword || undefined,
+    timeZone: opts.db ? ataHouseholdTimeZone(opts.db, ata.line_id) : undefined,
   });
+}
+
+/** The time zone of the household an adapter line belongs to (its Quiet Time zone). */
+export function ataHouseholdTimeZone(db: Database.Database, lineId: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT h.quiet_tz AS tz, h.parent_quiet_tz AS ptz FROM lines l JOIN households h ON h.id = l.household_id WHERE l.id = ?`
+    )
+    .get(lineId) as { tz: string | null; ptz: string | null } | undefined;
+  return row?.tz || row?.ptz || null;
 }
 
 export function ataConfigTxtForDevice(

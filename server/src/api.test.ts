@@ -2670,6 +2670,16 @@ test("ATA binding, config XML, and speed-dial resolve", () => {
   });
   assert.match(xml, /<P35>2001<\/P35>/);
   assert.match(xml, /<P34>example-sip-pass<\/P34>/);
+  // Without the database there is no household to ask, so the adapter's zone is left alone.
+  assert.doesNotMatch(xml, /<P246>/);
+  // With it, the household's zone is provisioned (new households start in New York), and a
+  // change of the household's zone reaches the adapter on its next fetch.
+  const cfg = () =>
+    ataConfigXmlForDevice(ata, { publicBaseUrl: "https://example.test:8443", includeConfigServerPath: true, db });
+  assert.match(cfg(), /<P246>MTZ\+5MDT\+4,M3\.2\.0,M11\.1\.0<\/P246>/);
+  db.prepare(`UPDATE households SET quiet_tz = 'America/Los_Angeles' WHERE id = ?`).run(hhA.id);
+  assert.match(cfg(), /<P246>MTZ\+8MDT\+7,M3\.2\.0,M11\.1\.0<\/P246>/);
+  db.prepare(`UPDATE households SET quiet_tz = 'America/New_York' WHERE id = ?`).run(hhA.id);
 
   // Mutual allowlist with speed dial 2 (0 = TreeHouse, 1 = admin parent)
   addAllowlist(db, hhA.id, cousinKid.id, "Quinn", { speedDial: 2 });

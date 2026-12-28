@@ -144,3 +144,23 @@ test("formatConfigServerPath strips scheme", () => {
     "mothership.example:8443/provision/abcTOKEN"
   );
 });
+
+test("the household's time zone is provisioned so Caller ID clocks are right", () => {
+  const base = {
+    mac: "000b82aabbcc",
+    sipServer: "192.168.2.105",
+    sipUserId: "2001",
+    sipPassword: "example-sip-pass",
+  };
+  const ny = buildHt801ConfigXml({ ...base, timeZone: "America/New_York" });
+  assert.match(ny, /<P64>customize<\/P64>/);
+  assert.match(ny, /<P246>MTZ\+5MDT\+4,M3\.2\.0,M11\.1\.0<\/P246>/);
+  assert.match(ny, /<P143>0<\/P143>/); // DHCP Option 2 must not replace it
+  const la = buildHt801ConfigXml({ ...base, timeZone: "America/Los_Angeles" });
+  assert.match(la, /<P246>MTZ\+8MDT\+7,M3\.2\.0,M11\.1\.0<\/P246>/);
+  // No zone, or one that can't be resolved: leave the adapter's zone alone.
+  for (const timeZone of [undefined, null, "Mars/Olympus_Mons"]) {
+    const xml = buildHt801ConfigXml({ ...base, timeZone });
+    assert.doesNotMatch(xml, /<P64>|<P246>|<P143>/);
+  }
+});
