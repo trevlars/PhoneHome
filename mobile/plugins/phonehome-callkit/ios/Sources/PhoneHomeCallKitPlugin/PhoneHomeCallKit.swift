@@ -58,6 +58,18 @@ import Intents
     /// hub's call.hold / call.hangup unread on its WebSocket until ICE times out.
     private var webViewSignalWake: Timer?
     private let webViewSignalWakeInterval: TimeInterval = 0.5
+    /// An unanswered incoming ring ends only when the WebView reads the hub's call.hangup
+    /// (caller gave up, ring timeout). Woken by a VoIP push in the background, the WebView
+    /// stopped reading within seconds: call_1Dae6TRZiY rang 49 s after the caller hung up,
+    /// and a ring that outlived the hub broke the next call on another phone (Dec 28). CallKit
+    /// has no ring timeout of its own, and a swiped-away banner keeps ringing. The hub gives
+    /// up after 40 s, swept every 5 s, so a ring still up 50 s after its report is stale.
+    private let unansweredRingLimit: TimeInterval = 50
+    /// Main thread only. Watched unanswered incoming rings: limit timer and call id.
+    private var ringLimitWork: [UUID: DispatchWorkItem] = [:]
+    private var ringingCallIds: [UUID: String] = [:]
+    private var ringSignalWake: Timer?
+    private var ringBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// Local/system hold is distinct from remote hold: CallKit may deactivate its
     /// session for this state, while remote hold keeps it active for native MOH.
     private var localHeld = false
@@ -446,8 +458,114 @@ import Intents
                 return
             }
             self.donateStartCallIntent(handle: handle, displayName: callerName, direction: .incoming)
+            DispatchQueue.main.async {
+                self.startRingWatch(uuid: uuid, callId: callId)
+            }
             completion?(nil)
         }
+    }
+
+    // MARK: - Unanswered ring watch
+
+    /// Main thread. Keep the WebView reading the hub while this call rings, so its
+    /// call.hangup ends the ring, and end the ring ourselves if it outlives the hub.
+    private func startRingWatch(uuid: UUID, callId: String) {
+        guard ringLimitWork[uuid] == nil, !endState.isEnding(uuid) else { return }
+        // Answered before this ran (the report completion hops to main).
+        if uuid == activeUuid && callAnswered { return }
+        if let call = controller.callObserver.calls.first(where: { $0.uuid == uuid }),
+           call.hasEnded || call.hasConnected || call.isOutgoing {
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.endUnansweredRing(uuid: uuid)
+        }
+        ringLimitWork[uuid] = work
+        ringingCallIds[uuid] = callId
+        DispatchQueue.main.asyncAfter(deadline: .now() + unansweredRingLimit, execute: work)
+        beginRingBackgroundTask()
+        armRingSignalWake()
+    }
+
+    /// Any thread. Answer, End/Decline, remote end or reset: stop watching that ring.
+    private func stopRingWatch(uuid: UUID?) {
+        let stop = { [weak self] in
+            guard let self else { return }
+            if let uuid {
+                self.ringLimitWork.removeValue(forKey: uuid)?.cancel()
+                self.ringingCallIds.removeValue(forKey: uuid)
+            } else {
+                self.ringLimitWork.values.forEach { $0.cancel() }
+                self.ringLimitWork.removeAll()
+                self.ringingCallIds.removeAll()
+            }
+            self.releaseRingWakeIfIdle()
+        }
+        if Thread.isMainThread { stop() } else { DispatchQueue.main.async(execute: stop) }
+    }
+
+    /// Main thread. The hub has long given up on this call; its hangup never reached us.
+    private func endUnansweredRing(uuid: UUID) {
+        ringLimitWork.removeValue(forKey: uuid)
+        let callId = ringingCallIds.removeValue(forKey: uuid)
+        defer { releaseRingWakeIfIdle() }
+        guard !endState.isEnding(uuid),
+              !(uuid == activeUuid && callAnswered),
+              let call = controller.callObserver.calls.first(where: { $0.uuid == uuid }),
+              !call.hasEnded, !call.hasConnected, !call.isOutgoing
+        else { return }
+        print("[PhoneHomeCallKit] unanswered ring outlived the hub — ending callId=\(callId ?? "?")")
+        provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
+        if uuid == activeUuid {
+            // Same path as a Decline: tell the hub (harmless if it already ended the call)
+            // and the WebView, and tear down this call's state.
+            _ = beginImmediateEnd(uuid: uuid)
+        } else {
+            // A stale second ring next to the current call: end only that ring and leave
+            // the current call's state alone.
+            endedCallIds.remember(callId)
+            if let callId { reportedCallIds.remove(callId) }
+        }
+    }
+
+    /// Main thread. Same evaluateJavaScript round trip as armWebViewSignalWake: it lets
+    /// the sleeping WebView run its queued WebSocket messages while the phone rings.
+    private func armRingSignalWake() {
+        guard ringSignalWake == nil else { return }
+        ringSignalWake = Timer.scheduledTimer(
+            withTimeInterval: webViewSignalWakeInterval,
+            repeats: true
+        ) { [weak self] timer in
+            guard let self, !self.ringLimitWork.isEmpty else {
+                timer.invalidate()
+                self?.ringSignalWake = nil
+                return
+            }
+            self.plugin?.webView?.evaluateJavaScript("0") { _, _ in }
+        }
+    }
+
+    /// Main thread. Background time for the WebView to read the hub's hangup while the
+    /// phone rings; iOS caps it (about 30 s), and the limit timer covers the rest.
+    private func beginRingBackgroundTask() {
+        guard ringBackgroundTask == .invalid else { return }
+        ringBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "PhoneHomeRinging") {
+            [weak self] in
+            self?.endRingBackgroundTask()
+        }
+    }
+
+    private func endRingBackgroundTask() {
+        guard ringBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(ringBackgroundTask)
+        ringBackgroundTask = .invalid
+    }
+
+    private func releaseRingWakeIfIdle() {
+        guard ringLimitWork.isEmpty else { return }
+        ringSignalWake?.invalidate()
+        ringSignalWake = nil
+        endRingBackgroundTask()
     }
 
     public func startOutgoing(callId: String, handle: String) {
@@ -559,6 +677,7 @@ import Intents
         if let callId = snapshot.callId, uuidFor(callId: callId) == snapshot.callUUID {
             endedCallIds.remember(callId)
         }
+        stopRingWatch(uuid: snapshot.callUUID)
         callAnswered = false
         activeConnectedAt = nil
         audioSessionActive = false
@@ -1247,6 +1366,7 @@ import Intents
 
     public func providerDidReset(_ provider: CXProvider) {
         endedCallIds.remember(activeCallId)
+        stopRingWatch(uuid: nil)
         activeUuid = nil
         activeCallId = nil
         activeHandle = nil
@@ -1275,6 +1395,7 @@ import Intents
         // Category only — CallKit activates in didActivate. Do not setActive here.
         // Keep earpiece unless the softphone already asked for speaker.
         endState.prepareForNewCall(action.callUUID)
+        stopRingWatch(uuid: action.callUUID)
         if !speakerOn { enableProximityIfInCall() } else { disableProximity() }
         configureAudioSession(activate: false)
         callAnswered = true

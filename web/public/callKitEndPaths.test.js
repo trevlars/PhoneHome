@@ -261,3 +261,33 @@ test("a call that already ended here is never reported to CallKit again", () => 
   );
   assert.doesNotMatch(ended, /emit\(|kickWebView|activeUuid =|reportedCallIds\.insert/);
 });
+
+test("an unanswered ring ends when the hub ends the call, or once it outlives the hub", () => {
+  // The hub sends voicemail after RING_TIMEOUT_MS, swept every 5 s. A native ring still up
+  // after that is one whose call.hangup never reached the sleeping WebView.
+  const apiSource = fs.readFileSync(path.join(here, "../../server/src/api.ts"), "utf8");
+  const hubRingMs = Number(apiSource.match(/export const RING_TIMEOUT_MS = ([\d_]+);/)[1].replace(/_/g, ""));
+  const nativeLimitMs =
+    1000 * Number(callKitSource.match(/private let unansweredRingLimit: TimeInterval = (\d+)/)[1]);
+  assert.ok(nativeLimitMs > hubRingMs + 5000, "native ring limit must outlast the hub's ring timeout and sweep");
+
+  const report = swiftFunc(callKitSource, "public func reportIncoming(");
+  assert.match(report, /DispatchQueue\.main\.async \{\s*self\.startRingWatch\(uuid: uuid, callId: callId\)/);
+  assert.match(swiftFunc(callKitSource, "private func finishImmediateTeardown("), /stopRingWatch\(uuid: snapshot\.callUUID\)/);
+  assert.match(callKitSource, /perform action: CXAnswerCallAction\)[\s\S]*?stopRingWatch\(uuid: action\.callUUID\)/);
+  assert.match(swiftFunc(callKitSource, "public func providerDidReset("), /stopRingWatch\(uuid: nil\)/);
+
+  const limit = swiftFunc(callKitSource, "private func endUnansweredRing(");
+  const answered = limit.indexOf("!(uuid == activeUuid && callAnswered)");
+  const live = limit.indexOf("!call.hasEnded, !call.hasConnected, !call.isOutgoing");
+  const ended = limit.indexOf("reportCall(with: uuid, endedAt: Date(), reason: .unanswered)");
+  assert.ok(answered >= 0 && live > answered && ended > live, "only a live, unanswered, incoming ring is ended");
+  // Only the current call gets the full Decline path; a stale second ring must not tear
+  // down the call that is up.
+  assert.match(limit, /if uuid == activeUuid \{\s*\/\/[^\n]*\n[^\n]*\n\s*_ = beginImmediateEnd\(uuid: uuid\)\s*\} else \{/);
+
+  const wake = swiftFunc(callKitSource, "private func armRingSignalWake(");
+  assert.match(wake, /guard let self, !self\.ringLimitWork\.isEmpty else \{\s*timer\.invalidate\(\)/);
+  assert.match(wake, /evaluateJavaScript\("0"\)/);
+  assert.match(swiftFunc(callKitSource, "private func beginRingBackgroundTask("), /beginBackgroundTask\(withName: "PhoneHomeRinging"\)[\s\S]*?endRingBackgroundTask\(\)/);
+});
