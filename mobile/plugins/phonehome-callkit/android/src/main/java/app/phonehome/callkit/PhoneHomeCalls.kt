@@ -263,9 +263,40 @@ object PhoneHomeCalls {
         end(context, DisconnectCause.LOCAL, emit = true, reason = reason)
     }
 
-    fun endFromJs(context: Context) {
+    /**
+     * End from the WebView. With a call id, only an incoming live call with that id ends: the
+     * WebView cleaning up a stale ring must never end a different live call. Outgoing calls
+     * keep ending as before (their native id can still be a placeholder).
+     */
+    fun endFromJs(context: Context, callId: String? = null) {
+        val call = live
+        val requested = callId?.trim().orEmpty()
+        if (requested.isNotEmpty() && call != null && !call.outgoing && call.callId != requested) {
+            Log.i("PhoneHomeCalls", "endCall for call $requested ignored: the live call is ${call.callId}")
+            return
+        }
         PhoneHomeProgressAudio.stop()
         end(context, DisconnectCause.LOCAL, emit = false, reason = "js")
+    }
+
+    /**
+     * A Telecom connection for a call other than the live one: an older ring whose connection
+     * was still bound while the newer call became live. Its reject or disconnect ends only
+     * that connection; decline() and onTelecomDisconnect() act on the live call.
+     */
+    fun isStray(conn: PhoneHomeConnection): Boolean {
+        val call = live ?: return false
+        return conn !== connection || (conn.callId.isNotBlank() && conn.callId != call.callId)
+    }
+
+    fun endStray(conn: PhoneHomeConnection, cause: Int) {
+        try {
+            conn.setDisconnected(DisconnectCause(cause))
+            conn.destroy()
+        } catch (_: Exception) {
+        }
+        if (conn.callId.isNotBlank() && conn.callId != "call") rememberEnded(conn.callId)
+        Log.i("PhoneHomeCalls", "stray ring for call ${conn.callId} ended; live call ${live?.callId} kept")
     }
 
     private fun end(context: Context, code: Int, emit: Boolean, reason: String) {
@@ -385,6 +416,18 @@ object PhoneHomeCalls {
             put("connectedAtMs", call?.connectedAtMs ?: 0)
             put("pendingOutgoingHandle", pendingOutgoingHandle)
             put("pendingOutgoingAgeMs", if (pendingOutgoingAt > 0) System.currentTimeMillis() - pendingOutgoingAt else 0)
+            // endCall({ callId }) ends only that call here (endFromJs), so the WebView may end a
+            // stale ring by its id. Older builds end the live call whatever the id and omit these.
+            put("endsByCallId", true)
+            put("liveCalls", com.getcapacitor.JSArray().apply {
+                if (call != null && call.callId.isNotBlank()) {
+                    put(JSObject().apply {
+                        put("callId", call.callId)
+                        put("answered", call.answered)
+                        put("outgoing", call.outgoing)
+                    })
+                }
+            })
         }
     }
 
@@ -675,17 +718,26 @@ class PhoneHomeConnectionService : ConnectionService() {
 
 class PhoneHomeConnection(
     private val appContext: Context,
-    private val callId: String
+    val callId: String
 ) : Connection() {
     override fun onAnswer() {
         PhoneHomeCalls.answer(appContext)
     }
 
     override fun onReject() {
+        // A stale ring's reject ends that ring only, never the live call.
+        if (PhoneHomeCalls.isStray(this)) {
+            PhoneHomeCalls.endStray(this, DisconnectCause.REJECTED)
+            return
+        }
         PhoneHomeCalls.decline(appContext)
     }
 
     override fun onDisconnect() {
+        if (PhoneHomeCalls.isStray(this)) {
+            PhoneHomeCalls.endStray(this, DisconnectCause.LOCAL)
+            return
+        }
         setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
         destroy()
         PhoneHomeCalls.onTelecomDisconnect()

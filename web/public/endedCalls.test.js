@@ -87,7 +87,7 @@ test("a VoIP push for a call that already ended here does not start ringing agai
 });
 
 test("every way a call ends here is remembered", () => {
-  assert.match(appSource, /import \{ createEndedCalls, isStaleNativeRing \} from "\.\/endedCalls\.js";/);
+  assert.match(appSource, /import \{ createEndedCalls, isEndForOtherCall, isStaleNativeRing \} from "\.\/endedCalls\.js";/);
   assert.match(appSource, /const endedCalls = createEndedCalls\(\);/);
   // Decline / End on the system UI, the in-app End, and the native kick all send through here.
   assert.match(fnSource("function sendCallKitHangup("), /endedCalls\.remember\(payload\.callId\)/);

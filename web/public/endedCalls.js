@@ -44,9 +44,11 @@ export function createEndedCalls(limit = ENDED_CALLS_KEPT) {
 /**
  * Whether the system call UI is still ringing for `callId`, a call that already ended
  * here, judged from the native getCallState(). App builds through 1.0.2 report a VoIP push
- * that lands after the Decline to CallKit again. Native endCall() ends every live system
- * call, so only an unanswered incoming ring for exactly this call qualifies, and never
- * while another call or a group call is up.
+ * that lands after the Decline to CallKit again, and their endCall() ends every live system
+ * call: there only an unanswered incoming ring for exactly the active native call
+ * qualifies, and never while another call or a group call is up. Builds whose endCall()
+ * ends just the named call say so (endsByCallId) and list their live calls: any unanswered
+ * incoming ring with this id qualifies, whatever else is up.
  */
 export function isStaleNativeRing(
   callId,
@@ -55,9 +57,25 @@ export function isStaleNativeRing(
 ) {
   const id = key(callId);
   if (!id || inGroup || !nativeState) return false;
+  if (nativeState.endsByCallId && Array.isArray(nativeState.liveCalls)) {
+    return nativeState.liveCalls.some(
+      (call) => key(call?.callId) === id && !call.answered && !call.outgoing
+    );
+  }
   const current = key(currentCallId);
   if (current && current !== id) return false;
   if (key(nativeState.callId) !== id) return false;
   if (nativeState.answered || nativeState.isOutgoing) return false;
   return Boolean(nativeState.ringing || nativeState.systemHasCall);
+}
+
+/**
+ * Whether an end (hub hangup, native End/Decline) names a different call than the one this
+ * page is on. Ending the current call for it hung up and tore down the live call when a
+ * stale ring next to it ended (Dec 28). Without both ids it counts as the current call's.
+ */
+export function isEndForOtherCall(endCallId, currentCallId) {
+  const id = key(endCallId);
+  const current = key(currentCallId);
+  return Boolean(id && current && id !== current);
 }
