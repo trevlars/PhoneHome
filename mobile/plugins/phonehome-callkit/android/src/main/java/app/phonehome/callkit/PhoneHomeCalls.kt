@@ -72,6 +72,29 @@ object PhoneHomeCalls {
     private var suppressEndEvent = false
     private var audioFocus: AudioFocusRequest? = null
 
+    /**
+     * Incoming calls this process already ended. The hub never reuses a call id, so a later
+     * report for one is an FCM push or offer that lost the race with the Decline. Ringing for
+     * it again would never stop: the hub has already finished that call.
+     */
+    private const val ENDED_CALLS_KEPT = 64
+    private val endedCallIds = LinkedHashSet<String>()
+
+    @Synchronized
+    private fun rememberEnded(callId: String) {
+        val id = callId.trim()
+        if (id.isEmpty()) return
+        endedCallIds.remove(id)
+        endedCallIds.add(id)
+        while (endedCallIds.size > ENDED_CALLS_KEPT) endedCallIds.remove(endedCallIds.first())
+    }
+
+    @Synchronized
+    fun alreadyEnded(callId: String): Boolean {
+        val id = callId.trim()
+        return id.isNotEmpty() && endedCallIds.contains(id)
+    }
+
     fun accountHandle(context: Context): PhoneAccountHandle =
         PhoneAccountHandle(
             android.content.ComponentName(context, PhoneHomeConnectionService::class.java),
@@ -114,6 +137,10 @@ object PhoneHomeCalls {
         val id = callId.ifBlank { "call" }
         val existing = live
         if (existing != null && existing.callId == id && !existing.outgoing) return
+        if (callId.isNotBlank() && alreadyEnded(callId)) {
+            Log.i("PhoneHomeCalls", "not ringing for call $callId: it already ended here")
+            return
+        }
         val name = callerName.ifBlank { "Family" }.take(64)
         val addr = handle.ifBlank { "PhoneHome" }
         live = LiveCall(
@@ -244,6 +271,8 @@ object PhoneHomeCalls {
     private fun end(context: Context, code: Int, emit: Boolean, reason: String) {
         PhoneHomeProgressAudio.stop()
         val call = live
+        // "call" stands in for a blank id in reportIncoming; never block on that.
+        if (call != null && !call.outgoing && call.callId != "call") rememberEnded(call.callId)
         PhoneHomeNativePeer.end()
         suppressEndEvent = !emit
         try {
