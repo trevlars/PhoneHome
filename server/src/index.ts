@@ -3082,12 +3082,20 @@ function serveProvisionXml(
   format?: "ht801" | "g100s"
 ) {
   const ata = getAtaByProvisionToken(db, req.params.token);
-  if (!ata) return res.status(404).type("text/plain").send("not found");
+  if (!ata) {
+    // Refusals used to be silent, so an adapter that stopped updating (Cedar's 2003 since
+    // Sep 24) left no trace. Never log the token itself.
+    console.warn("[provision] refused: unknown provisioning token");
+    return res.status(404).type("text/plain").send("not found");
+  }
   if (macHint) {
     const want = macHint.replace(/^cfg/i, "").replace(/\.xml$/i, "");
     const mac = want.replace(/[^0-9a-fA-F]/g, "").toLowerCase();
     if (mac.length === 12) {
       if (ata.mac && ata.mac !== mac) {
+        console.warn(
+          `[provision] refused: MAC mismatch for ext ${ata.sip_extension} (asked as …${mac.slice(-4)}, on file …${ata.mac.slice(-4)})`
+        );
         return res.status(403).type("text/plain").send("mac mismatch");
       }
       if (!ata.mac) {
