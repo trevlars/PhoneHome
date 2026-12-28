@@ -124,3 +124,52 @@ test("web: a native End/Decline for another call sends that call's own hangup an
   );
   assert.match(slice(appSource, "function releaseNativeCallAudio(endCallId) {", "\n}\n"), /endCallId \|\| state\.call\?\.callId/);
 });
+
+test("iOS: every CallKit call ends as itself and a stray end never tears down the live call", () => {
+  assert.match(swift, /private var callInfoByUuid: \[UUID: CallInfo\] = \[:\]/);
+  const snapshot = swiftFunc("private func currentEndSnapshot(");
+  assert.match(snapshot, /let info = callInfoByUuid\[uuid\]/);
+  assert.match(snapshot, /callId: info\?\.callId \?\? \(isActive \? activeCallId : nil\)/);
+  assert.match(snapshot, /answered: \(isActive && callAnswered\) \|\| cxCall\?\.hasConnected == true/);
+  assert.match(snapshot, /localHeld: isActive && localHeld/);
+
+  const begin = swiftFunc("private func beginImmediateEnd(");
+  before(begin, "if silentUuids.remove(uuid) != nil {", "kickWebViewHangup(");
+  before(begin, "if let active = activeUuid, active != uuid {", "kickWebViewHangup(");
+  assert.match(begin, /active != uuid \{\s*kickWebViewStrayHangup\(snapshot\)\s*finishStrayTeardown\(snapshot: snapshot, event: "strayCallEnded"\)\s*return snapshot/);
+
+  const strayTeardown = swiftFunc("private func finishStrayTeardown(");
+  assert.match(strayTeardown, /callInfoByUuid\.removeValue\(forKey: snapshot\.callUUID\)/);
+  assert.doesNotMatch(
+    strayTeardown,
+    /callAnswered = |audioSessionActive = |endNativeMedia\(\)|deactivateAudioSession\(\)|disableProximity\(\)|stopRouteGuard\(\)|activeUuid = |activeCallId = |reportedCallIds\.removeAll\(\)/
+  );
+  assert.match(swiftFunc("private func kickWebViewStrayHangup("), /__phoneHomeCallKitStrayHangup/);
+  assert.match(swiftFunc("private func finishImmediateTeardown("), /callInfoByUuid\.removeValue\(forKey: snapshot\.callUUID\)/);
+
+  // endCall from the WebView ends only the named call; no id keeps the stranded-call sweep.
+  const endCall = swiftFunc("public func endCall(callId: String?)");
+  const named = endCall.slice(endCall.indexOf("} else {"), endCall.indexOf("guard !uuids.isEmpty"));
+  assert.match(named, /for call in live where callInfoByUuid\[call\.uuid\]\?\.callId == requested \{/);
+  assert.doesNotMatch(named, /live\.forEach/);
+  assert.match(endCall, /if requested\.isEmpty \|\| requested == activeCallId \|\| live\.isEmpty \{\s*localHeld = false\s*endNativeMedia\(\)/);
+
+  // A repeat report for a stale ring refreshes its own record, not the live call's slot.
+  const report = swiftFunc("public func reportIncoming(");
+  assert.match(report, /callInfoByUuid\[reported\] = info\s*if activeUuid == nil \|\| activeUuid == reported \{/);
+  assert.match(report, /callInfoByUuid\[uuid\] = CallInfo\(/);
+
+  // Answering the other ring of a pair keeps the live call: it moves to the answered UUID
+  // and the ring left behind ends silently.
+  const answer = slice(swift, "perform action: CXAnswerCallAction) {", "perform action: CXEndCallAction) {");
+  assert.match(answer, /if let previous = activeUuid, previous != action\.callUUID, !callAnswered \{/);
+  before(answer, "silentUuids.insert(previous)", "_ = beginImmediateEnd(uuid: previous)");
+  before(answer, "activeUuid = action.callUUID", "_ = beginImmediateEnd(uuid: previous)", "the answered call must be active before the left-behind ring ends");
+
+  // Connected reports follow the call's own record (it may live on the answered UUID).
+  assert.match(swiftFunc("public func setConnected("), /callInfoByUuid\.first\(where: \{ \$0\.value\.callId == id \}\)\?\.key/);
+
+  const state = swiftFunc("public func callState()");
+  assert.match(state, /out\["endsByCallId"\] = true/);
+  assert.match(state, /out\["liveCalls"\] = live\.compactMap/);
+});

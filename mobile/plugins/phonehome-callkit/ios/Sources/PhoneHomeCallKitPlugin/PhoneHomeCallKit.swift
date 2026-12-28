@@ -28,6 +28,20 @@ import Intents
     private var reportedCallIds = Set<String>()
     /// Recents/Favorites start a random CallKit UUID — map server callId → that UUID for end/hangup.
     private var uuidOverrides: [String: UUID] = [:]
+    /// Which hub call each CallKit call is, by its own UUID. The active* slot describes only
+    /// the call the WebView is on. A stale ring can still be up next to it (its hangup never
+    /// reached the sleeping WebView), and when that ring ended, its End was built from the
+    /// active slot: it hung up and tore down the live call (Krista's phone, Dec 28 14:00:35).
+    private struct CallInfo {
+        var callId: String?
+        var handle: String?
+        var fromLineId: String?
+        var toLineId: String?
+    }
+    private var callInfoByUuid: [UUID: CallInfo] = [:]
+    /// Rings left behind when the user answered the other ring of a pair: the live call moved
+    /// to the answered UUID, so their end must not reach the WebView or the hub.
+    private var silentUuids = Set<UUID>()
     private weak var plugin: CAPPlugin?
     /// True after CXAnswerCallAction until end/reset — survives JS listener gaps.
     private var callAnswered = false
@@ -284,6 +298,17 @@ import Intents
             out["pendingOutgoingHandle"] = pending.handle
             out["pendingOutgoingAgeMs"] = pending.ageMs
         }
+        // endCall(callId:) ends only that call here, so the WebView may end a stale ring by
+        // its id while another call is up. Older builds end every call and omit these.
+        out["endsByCallId"] = true
+        out["liveCalls"] = live.compactMap { call -> [String: Any]? in
+            guard let callId = callInfoByUuid[call.uuid]?.callId else { return nil }
+            return [
+                "callId": callId,
+                "answered": call.hasConnected || (call.uuid == activeUuid && callAnswered),
+                "outgoing": call.isOutgoing
+            ]
+        }
         return out
     }
 
@@ -408,10 +433,19 @@ import Intents
         }
         // Same callId from PushKit + JS must not double-report (duplicate system UI).
         if reportedCallIds.contains(callId) {
-            // Keep sticky id fresh without wiping an in-progress Answer.
-            if activeCallId != callId { activeCallId = callId }
-            if let fromLineId, !fromLineId.isEmpty { activeFromLineId = fromLineId }
-            if let toLineId, !toLineId.isEmpty { activeToLineId = toLineId }
+            // Refresh that call's own record. The active slot follows only when it is this
+            // call (or empty): a repeat report for a stale ring must not rename the live call.
+            let reported = uuidFor(callId: callId)
+            var info = callInfoByUuid[reported] ?? CallInfo(callId: callId, handle: handle)
+            if let fromLineId, !fromLineId.isEmpty { info.fromLineId = fromLineId }
+            if let toLineId, !toLineId.isEmpty { info.toLineId = toLineId }
+            callInfoByUuid[reported] = info
+            if activeUuid == nil || activeUuid == reported {
+                // Keep sticky id fresh without wiping an in-progress Answer.
+                if activeCallId != callId { activeCallId = callId }
+                if let fromLineId, !fromLineId.isEmpty { activeFromLineId = fromLineId }
+                if let toLineId, !toLineId.isEmpty { activeToLineId = toLineId }
+            }
             completion?(nil)
             return
         }
@@ -431,10 +465,17 @@ import Intents
         reportedCallIds.insert(callId)
         let uuid = uuidFor(callId: callId)
         endState.prepareForNewCall(uuid)
+        silentUuids.remove(uuid)
         activeUuid = uuid
         activeCallId = callId
         activeFromLineId = (fromLineId?.isEmpty == false ? fromLineId : nil) ?? handle
         activeToLineId = (toLineId?.isEmpty == false ? toLineId : nil)
+        callInfoByUuid[uuid] = CallInfo(
+            callId: callId,
+            handle: handle,
+            fromLineId: activeFromLineId,
+            toLineId: activeToLineId
+        )
         callAnswered = false
         activeConnectedAt = nil
         audioSessionActive = false
@@ -516,16 +557,10 @@ import Intents
         else { return }
         print("[PhoneHomeCallKit] unanswered ring outlived the hub — ending callId=\(callId ?? "?")")
         provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
-        if uuid == activeUuid {
-            // Same path as a Decline: tell the hub (harmless if it already ended the call)
-            // and the WebView, and tear down this call's state.
-            _ = beginImmediateEnd(uuid: uuid)
-        } else {
-            // A stale second ring next to the current call: end only that ring and leave
-            // the current call's state alone.
-            endedCallIds.remember(callId)
-            if let callId { reportedCallIds.remove(callId) }
-        }
+        // Same path as a Decline: the hub hears of it (harmless if it already ended the call).
+        // beginImmediateEnd ends a stale ring next to the live call as itself and leaves the
+        // live call's state alone.
+        _ = beginImmediateEnd(uuid: uuid)
     }
 
     /// Main thread. Same evaluateJavaScript round trip as armWebViewSignalWake: it lets
@@ -581,15 +616,18 @@ import Intents
             activeCallId = callId
             uuidOverrides[callId] = existing
             reportedCallIds.insert(callId)
+            callInfoByUuid[existing, default: CallInfo(handle: handle, toLineId: handle)].callId = callId
             print("[PhoneHomeCallKit] bound outgoing callId=\(callId) to Recents uuid=\(existing.uuidString)")
             return
         }
         endNativeMedia()
         let uuid = uuidFor(callId: callId)
         endState.prepareForNewCall(uuid)
+        silentUuids.remove(uuid)
         activeUuid = uuid
         activeCallId = callId
         activeHandle = handle
+        callInfoByUuid[uuid] = CallInfo(callId: callId, handle: handle, toLineId: handle)
         callAnswered = false
         activeConnectedAt = nil
         audioSessionActive = false
@@ -606,21 +644,37 @@ import Intents
     }
 
     public func endCall(callId: String?) {
-        // activeUuid is authoritative. A supplied callId is only a signaling hint;
-        // hashing a stale id can target the wrong Recents-created CallKit UUID.
+        let requested = callId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let live = controller.callObserver.calls.filter { !$0.hasEnded }
         var uuids = Set<UUID>()
-        if let activeUuid { uuids.insert(activeUuid) }
-        for call in controller.callObserver.calls where !call.hasEnded {
-            uuids.insert(call.uuid)
-        }
-        if uuids.isEmpty, let callId, let overridden = uuidOverrides[callId] {
-            uuids.insert(overridden)
+        if requested.isEmpty {
+            // No id (stranded-call cleanup): end every call this app has up.
+            if let activeUuid { uuids.insert(activeUuid) }
+            live.forEach { uuids.insert($0.uuid) }
+        } else {
+            // End that call only. Ending every live call here also ended the live call when
+            // the WebView cleaned up a stale ring next to it.
+            for call in live where callInfoByUuid[call.uuid]?.callId == requested {
+                uuids.insert(call.uuid)
+            }
+            if let overridden = uuidOverrides[requested], live.contains(where: { $0.uuid == overridden }) {
+                uuids.insert(overridden)
+            }
+            // The active call whose hub id this side never learned (a Recents dial ended
+            // before startOutgoing bound it) is still the one the WebView means.
+            if uuids.isEmpty, let activeUuid, activeCallId == nil || activeCallId == requested,
+               live.contains(where: { $0.uuid == activeUuid }) {
+                uuids.insert(activeUuid)
+            }
         }
 
         guard !uuids.isEmpty else {
-            // Duplicate/local-only cleanup remains safe even after CallKit forgot the UUID.
-            localHeld = false
-            endNativeMedia()
+            // Duplicate/local-only cleanup remains safe even after CallKit forgot the UUID,
+            // but never strips the media of a different call that is still up.
+            if requested.isEmpty || requested == activeCallId || live.isEmpty {
+                localHeld = false
+                endNativeMedia()
+            }
             return
         }
         for uuid in uuids {
@@ -634,15 +688,19 @@ import Intents
             return existing
         }
         let cxCall = controller.callObserver.calls.first(where: { $0.uuid == uuid })
+        // Every call ends as itself. The active* slot and the answer/hold flags speak only
+        // for the active call; another UUID gets its own record.
+        let isActive = activeUuid == nil || uuid == activeUuid
+        let info = callInfoByUuid[uuid]
         return PhoneHomeCallEndSnapshot(
             callUUID: uuid,
-            callId: activeCallId,
-            fromLineId: activeFromLineId ?? activeHandle,
-            toLineId: activeToLineId,
-            answered: callAnswered || cxCall?.hasConnected == true,
+            callId: info?.callId ?? (isActive ? activeCallId : nil),
+            fromLineId: info?.fromLineId ?? (isActive ? (activeFromLineId ?? activeHandle) : info?.handle),
+            toLineId: info?.toLineId ?? (isActive ? activeToLineId : nil),
+            answered: (isActive && callAnswered) || cxCall?.hasConnected == true,
             outgoing: cxCall?.isOutgoing == true,
-            localHeld: localHeld,
-            remoteHeld: nativePeer?.isRemotelyHeld == true
+            localHeld: isActive && localHeld,
+            remoteHeld: isActive && nativePeer?.isRemotelyHeld == true
         )
     }
 
@@ -651,6 +709,20 @@ import Intents
         let result = endState.begin(currentEndSnapshot(uuid: uuid))
         let snapshot = result.snapshot
         guard result.isFirst else { return snapshot }
+
+        // The ring the user did not answer when they answered its pair: the live call moved
+        // to the answered UUID, so this end reaches neither the WebView nor the hub.
+        if silentUuids.remove(uuid) != nil {
+            finishStrayTeardown(snapshot: snapshot, event: nil)
+            return snapshot
+        }
+        // Another call than the one up (a stale ring next to it): end that call alone, through
+        // hooks that older web apps ignore instead of tearing down the live call.
+        if let active = activeUuid, active != uuid {
+            kickWebViewStrayHangup(snapshot)
+            finishStrayTeardown(snapshot: snapshot, event: "strayCallEnded")
+            return snapshot
+        }
 
         // Signal first, but never wait on WKWebView before stopping local held media.
         kickWebViewHangup(
@@ -701,6 +773,7 @@ import Intents
             activeToLineId = nil
             uuidOverrides.removeAll()
         }
+        callInfoByUuid.removeValue(forKey: snapshot.callUUID)
 
         var endedData: [String: Any] = [
             "callUUID": snapshot.callUUID.uuidString,
@@ -718,6 +791,34 @@ import Intents
             endedData["connectionState"] = remoteConnectionState
         }
         emit(event, data: endedData, retain: true)
+    }
+
+    /// End of a CallKit call that is not the active one. Answer, audio session, native media,
+    /// proximity and route all belong to the live call and stay as they are; only this call's
+    /// own records go. `event` nil ends it silently (the user answered its pair).
+    private func finishStrayTeardown(snapshot: PhoneHomeCallEndSnapshot, event: String?) {
+        if let callId = snapshot.callId, uuidFor(callId: callId) == snapshot.callUUID {
+            endedCallIds.remember(callId)
+        }
+        stopRingWatch(uuid: snapshot.callUUID)
+        if let callId = snapshot.callId, callId != activeCallId {
+            reportedCallIds.remove(callId)
+        }
+        callInfoByUuid.removeValue(forKey: snapshot.callUUID)
+        print(
+            "[PhoneHomeCallKit] ended stray uuid=\(snapshot.callUUID.uuidString) " +
+            "callId=\(snapshot.callId ?? "?") live callId=\(activeCallId ?? "-")"
+        )
+        guard let event, let callId = snapshot.callId else { return }
+        var data: [String: Any] = [
+            "callUUID": snapshot.callUUID.uuidString,
+            "callId": callId,
+            "answered": snapshot.answered,
+        ]
+        if let fromLineId = snapshot.fromLineId { data["fromLineId"] = fromLineId }
+        if let toLineId = snapshot.toLineId { data["toLineId"] = toLineId }
+        if let reason = snapshot.hangupReason { data["reason"] = reason }
+        emit(event, data: data, retain: true)
     }
 
     private func submitEndTransaction(uuid: UUID) {
@@ -1150,7 +1251,10 @@ import Intents
         // Incoming CallKit calls are already connected after CXAnswerCallAction.
         // reportOutgoingCall(connectedAt:) is only valid for CXStartCallAction flows —
         // calling it on an inbound UUID can disturb CallKit audio routing.
-        let uuid = callId.flatMap { self.uuidFor(callId: $0) } ?? activeUuid
+        // The call's own record first: an answered pair moves the live call to another UUID.
+        let uuid = callId.flatMap { id in
+            self.callInfoByUuid.first(where: { $0.value.callId == id })?.key ?? self.uuidFor(callId: id)
+        } ?? activeUuid
         guard let uuid, activeUuid == uuid else { return connectedAtMs }
         let firstConnection = activeConnectedAt == nil
         if firstConnection {
@@ -1388,6 +1492,8 @@ import Intents
         endTransactionsInFlight.removeAll()
         endTransactionAttempts.removeAll()
         endState.removeAll()
+        callInfoByUuid.removeAll()
+        silentUuids.removeAll()
         emit("callEnded", data: ["reason": "reset"], retain: true)
     }
 
@@ -1396,6 +1502,19 @@ import Intents
         // Keep earpiece unless the softphone already asked for speaker.
         endState.prepareForNewCall(action.callUUID)
         stopRingWatch(uuid: action.callUUID)
+        // The user answered the other ring of a pair while the call the WebView is on was
+        // still ringing. The hub never rings one line twice at once, so that call is the live
+        // one: it moves to the answered UUID, and the ring left behind ends silently, so its
+        // end can never hang up the call that was just answered.
+        if let previous = activeUuid, previous != action.callUUID, !callAnswered {
+            if let info = callInfoByUuid.removeValue(forKey: previous) {
+                callInfoByUuid[action.callUUID] = info
+            }
+            activeUuid = action.callUUID
+            silentUuids.insert(previous)
+            provider.reportCall(with: previous, endedAt: Date(), reason: .answeredElsewhere)
+            _ = beginImmediateEnd(uuid: previous)
+        }
         if !speakerOn { enableProximityIfInCall() } else { disableProximity() }
         configureAudioSession(activate: false)
         callAnswered = true
@@ -1455,6 +1574,12 @@ import Intents
         // Outbound Recents: remote is the handle we are calling.
         activeToLineId = handleValue
         activeFromLineId = nil
+        silentUuids.remove(action.callUUID)
+        callInfoByUuid[action.callUUID] = CallInfo(
+            callId: activeCallId,
+            handle: handleValue,
+            toLineId: handleValue
+        )
         activeConnectedAt = nil
         localHeld = false
         action.fulfill()
@@ -1599,6 +1724,30 @@ import Intents
                     print("[PhoneHomeCallKit] hangup kick JS err: \(err.localizedDescription)")
                 } else {
                     print("[PhoneHomeCallKit] hangup kick JS ok callId=\(callId ?? "?")")
+                }
+            }
+        }
+        if Thread.isMainThread { run() }
+        else { DispatchQueue.main.async(execute: run) }
+    }
+
+    /// End of a call other than the live one: the WebView sends that call's own hangup and
+    /// leaves the live call alone. A separate hook, so web apps without it do nothing at all.
+    private func kickWebViewStrayHangup(_ snapshot: PhoneHomeCallEndSnapshot) {
+        guard let callId = snapshot.callId, !callId.isEmpty else { return }
+        var payload: [String: String] = ["callId": callId]
+        if let fromLineId = snapshot.fromLineId, !fromLineId.isEmpty { payload["fromLineId"] = fromLineId }
+        if let toLineId = snapshot.toLineId, !toLineId.isEmpty { payload["toLineId"] = toLineId }
+        if let reason = snapshot.hangupReason { payload["reason"] = reason }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        let run: () -> Void = { [weak self] in
+            guard let webView = self?.plugin?.webView else { return }
+            let js = "try{window.__phoneHomeCallKitStrayHangup&&window.__phoneHomeCallKitStrayHangup(\(json));}catch(e){}"
+            webView.evaluateJavaScript(js) { _, err in
+                if let err {
+                    print("[PhoneHomeCallKit] stray hangup kick JS err: \(err.localizedDescription)")
                 }
             }
         }

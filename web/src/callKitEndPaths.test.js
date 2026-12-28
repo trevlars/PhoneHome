@@ -282,9 +282,9 @@ test("an unanswered ring ends when the hub ends the call, or once it outlives th
   const live = limit.indexOf("!call.hasEnded, !call.hasConnected, !call.isOutgoing");
   const ended = limit.indexOf("reportCall(with: uuid, endedAt: Date(), reason: .unanswered)");
   assert.ok(answered >= 0 && live > answered && ended > live, "only a live, unanswered, incoming ring is ended");
-  // Only the current call gets the full Decline path; a stale second ring must not tear
-  // down the call that is up.
-  assert.match(limit, /if uuid == activeUuid \{\s*\/\/[^\n]*\n[^\n]*\n\s*_ = beginImmediateEnd\(uuid: uuid\)\s*\} else \{/);
+  // One path for every ring: beginImmediateEnd ends a stale ring next to the live call as
+  // itself and leaves the live call alone (see the stray-ring test below).
+  assert.ok(limit.indexOf("_ = beginImmediateEnd(uuid: uuid)") > ended, "ring limit ends through beginImmediateEnd");
 
   const wake = swiftFunc(callKitSource, "private func armRingSignalWake(");
   assert.match(wake, /guard let self, !self\.ringLimitWork\.isEmpty else \{\s*timer\.invalidate\(\)/);
