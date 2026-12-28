@@ -102,7 +102,7 @@ class PhoneHomeCallKitPlugin : Plugin() {
 
     @PluginMethod
     fun endCall(call: PluginCall) {
-        PhoneHomeCalls.endFromJs(context)
+        PhoneHomeCalls.endFromJs(context, call.getString("callId"))
         call.resolve()
     }
 

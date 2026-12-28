@@ -173,3 +173,23 @@ test("iOS: every CallKit call ends as itself and a stray end never tears down th
   assert.match(state, /out\["endsByCallId"\] = true/);
   assert.match(state, /out\["liveCalls"\] = live\.compactMap/);
 });
+
+test("Android: a stray connection ends alone and endCall honors the call id", () => {
+  const conn = slice(kotlinCalls, "class PhoneHomeConnection(", "class PhoneHomeCallReceiver");
+  const reject = slice(conn, "override fun onReject()", "override fun onDisconnect()");
+  before(reject, "if (PhoneHomeCalls.isStray(this)) {", "PhoneHomeCalls.decline(appContext)");
+  const disconnect = slice(conn, "override fun onDisconnect()", "override fun onAbort()");
+  before(disconnect, "if (PhoneHomeCalls.isStray(this)) {", "PhoneHomeCalls.onTelecomDisconnect()");
+  assert.match(conn, /val callId: String/);
+
+  const isStray = slice(kotlinCalls, "fun isStray(conn: PhoneHomeConnection): Boolean {", "fun endStray(");
+  assert.match(isStray, /conn !== connection \|\| \(conn\.callId\.isNotBlank\(\) && conn\.callId != call\.callId\)/);
+  const endStray = slice(kotlinCalls, "fun endStray(conn: PhoneHomeConnection, cause: Int) {", "fun ");
+  assert.doesNotMatch(endStray, /live = |connection = |end\(context|releaseAudio\(|PhoneHomeNativePeer/);
+
+  const fromJs = slice(kotlinCalls, "fun endFromJs(context: Context, callId: String? = null) {", "fun isStray(");
+  before(fromJs, "call.callId != requested", "end(context, DisconnectCause.LOCAL", "a mismatched id must not end the live call");
+  assert.match(kotlinPlugin, /PhoneHomeCalls\.endFromJs\(context, call\.getString\("callId"\)\)/);
+  assert.match(kotlinCalls, /put\("endsByCallId", true\)/);
+  assert.match(kotlinCalls, /put\("liveCalls", com\.getcapacitor\.JSArray\(\)/);
+});
