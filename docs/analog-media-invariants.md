@@ -42,6 +42,7 @@ Paying-customer analog and softphone↔analog calls **must** follow these rules.
 4. `answerFxsWhenMediaReady` — answers caller **after** mix + uplink gate
 5. `armExternalMediaMix(session)` — bidirectional RTP, no further FXS playback
 6. Softphone hangup after connect: same **"Call ended"** bridge playback, then BYE
+7. Softphone declines (or gives up) **before** answering: the hub's `call.hangup` carries no-answer (`reason`, and `terminalReason`/`terminalOutcome: "missed"`), and the bridge takes the same no-answer voicemail deposit as its own ring timer (`ataToSoftFailure.mjs`). Nothing was mixed yet, so no ExternalMedia exists. The generic `cannot-complete-as-dialed` prompt is only for real failures.
 
 ## What not to do
 
