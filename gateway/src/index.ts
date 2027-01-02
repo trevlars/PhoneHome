@@ -93,10 +93,14 @@ export function createGatewayApp(sender: Sender = sendGatewayPush) {
       const request = pushRequest(req.body);
       if (req.selfHosted) request.payload = selfHostedPayload(request.payload);
       const result = await sender(kind, request);
-      console.log(
-        `[push-gateway] instance=${req.instanceId} kind=${kind} callId=${request.payload.callId} ` +
-          `ok=${result.ok} token=…${request.deviceToken.slice(-8)}`
-      );
+      // Data minimization: this relay serves other people's Motherships, so the log never
+      // holds call ids or device tokens, and only failures name (a prefix of) the Mothership.
+      if (result.ok) console.log(`[push-gateway] kind=${kind} ok`);
+      else
+        console.warn(
+          `[push-gateway] kind=${kind} failed reason=${result.reason ?? "?"} status=${result.status ?? "-"} ` +
+            `instance=${String(req.instanceId || "?").slice(0, 14)}…`
+        );
       res.status(result.ok ? 200 : result.status === 429 ? 429 : 502).json(result);
     } catch (error) {
       res.status(400).json({
@@ -114,7 +118,9 @@ export function createGatewayApp(sender: Sender = sendGatewayPush) {
 const isMain = Boolean(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href);
 if (isMain) {
   const port = Number(process.env.PORT || 8789);
-  createGatewayApp().listen(port, "0.0.0.0", () => {
-    console.log(`[push-gateway] listening on :${port}`);
+  // LISTEN_HOST=127.0.0.1 when a tunnel on the same host is the only way in.
+  const host = String(process.env.LISTEN_HOST || "0.0.0.0");
+  createGatewayApp().listen(port, host, () => {
+    console.log(`[push-gateway] listening on ${host}:${port}`);
   });
 }

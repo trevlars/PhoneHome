@@ -1,0 +1,10 @@
+# /etc/cloudflared/config.yml in the relay container. Both services listen on
+# 127.0.0.1 only, so this tunnel is the only way in. Replace the tunnel id and domain.
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: /etc/cloudflared/00000000-0000-0000-0000-000000000000.json
+ingress:
+  - hostname: push.example.com
+    service: http://127.0.0.1:8789
+  - hostname: control.example.com
+    service: http://127.0.0.1:8791
+  - service: http_status:404

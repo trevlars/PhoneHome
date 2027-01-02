@@ -1,0 +1,21 @@
+[Unit]
+Description=PhoneHome push gateway: rings closed iPhones for self-hosted Motherships
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=phonehome-relay
+Group=phonehome-relay
+WorkingDirectory=/opt/phonehome-relay/current
+EnvironmentFile=/etc/phonehome-relay/relay.env
+Environment=NODE_ENV=production PORT=8789 LISTEN_HOST=127.0.0.1 APNS_KEY_P8=/etc/phonehome-relay/apns-key.p8
+ExecStart=/usr/bin/node gateway/dist/index.js
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

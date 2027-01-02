@@ -1,0 +1,22 @@
+[Unit]
+Description=PhoneHome control: issues push-relay tokens to self-hosted Motherships
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=phonehome-relay
+Group=phonehome-relay
+WorkingDirectory=/opt/phonehome-relay/current
+EnvironmentFile=/etc/phonehome-relay/relay.env
+Environment=NODE_ENV=production PORT=8791 LISTEN_HOST=127.0.0.1 CONTROL_DATA_DIR=/var/lib/phonehome-relay/control PUSH_TOKEN_PRIVATE_KEY_FILE=/etc/phonehome-relay/push-token-key.pem CLIENT_IP_HEADER=cf-connecting-ip
+ExecStart=/usr/bin/node control/dist/index.js
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/phonehome-relay
+
+[Install]
+WantedBy=multi-user.target

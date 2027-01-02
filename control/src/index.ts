@@ -21,7 +21,18 @@ function createRateLimiter(max: number, windowMs: number) {
   };
 }
 
-function clientKey(req: Request): string {
+/**
+ * Rate-limit key: the client's address. Behind Cloudflare the first X-Forwarded-For
+ * entry is whatever the client sent (Cloudflare appends to it), so a relay reached only
+ * through a Cloudflare Tunnel sets CLIENT_IP_HEADER=cf-connecting-ip, which Cloudflare
+ * overwrites. With that set, X-Forwarded-For is ignored entirely.
+ */
+export function clientKey(req: Request): string {
+  const trusted = String(process.env.CLIENT_IP_HEADER || "").trim().toLowerCase();
+  if (trusted) {
+    const value = String(req.headers[trusted] || "").split(",")[0]?.trim();
+    return value || String(req.socket.remoteAddress || "unknown");
+  }
   const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim();
   return forwarded || String(req.ip || req.socket.remoteAddress || "unknown");
 }
@@ -83,7 +94,9 @@ if (isMain) {
   fs.mkdirSync(dataDir, { recursive: true });
   const db = openControlDb(path.join(dataDir, "control.db"));
   const port = Number(process.env.PORT || 8791);
-  createControlApp(db).listen(port, "0.0.0.0", () => {
-    console.log(`[control] listening on :${port}`);
+  // LISTEN_HOST=127.0.0.1 when a tunnel on the same host is the only way in.
+  const host = String(process.env.LISTEN_HOST || "0.0.0.0");
+  createControlApp(db).listen(port, host, () => {
+    console.log(`[control] listening on ${host}:${port}`);
   });
 }
