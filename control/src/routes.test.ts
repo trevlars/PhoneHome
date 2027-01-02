@@ -190,3 +190,25 @@ test("rate limits: new Motherships per network per day, and token requests per M
     assert.deepEqual(perInstance, [...Array(12).fill(200), 429]);
   });
 });
+
+test("behind Cloudflare (CLIENT_IP_HEADER=cf-connecting-ip), rotating X-Forwarded-For does not dodge the limits", async () => {
+  const previous = process.env.CLIENT_IP_HEADER;
+  process.env.CLIENT_IP_HEADER = "cf-connecting-ip";
+  try {
+    await withControl(async ({ base }) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        const id = `phinst_${String(i + 4).repeat(24)}`;
+        const headers = { "cf-connecting-ip": "198.51.100.9", "x-forwarded-for": `192.0.2.${i + 1}` };
+        statuses.push((await post(base, "/v1/push/token", { instanceId: id }, headers)).status);
+      }
+      assert.deepEqual(statuses, [200, 200, 200, 429]);
+      // Another real client address has its own allowance.
+      const other = await post(base, "/v1/push/token", { instanceId: `phinst_${"8".repeat(24)}` }, { "cf-connecting-ip": "203.0.113.50" });
+      assert.equal(other.status, 200);
+    });
+  } finally {
+    if (previous === undefined) delete process.env.CLIENT_IP_HEADER;
+    else process.env.CLIENT_IP_HEADER = previous;
+  }
+});
